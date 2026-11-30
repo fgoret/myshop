@@ -1,0 +1,40 @@
+/* Noto Sans Thai — the Thai-only webfont subset (ticket 13).
+   Two @font-face blocks (weights 400 and 600), each scoped to the Thai
+   unicode-range gstatic publishes for Noto Sans Thai; the local
+   `noto-thai/…` src refs are relative to this file (static/fonts/noto-thai.css),
+   the same shape as the sibling inter.css.
+
+   Note (ticket 13): the two local files are *distinct*, static single-weight
+   woff2s — `noto-thai-400.woff2` (usWeightClass 400) and
+   `noto-thai-600.woff2` (usWeightClass 600). Noto Sans Thai is a variable
+   font on gstatic (wght 100–900), and to a variable-capable UA the css2 API
+   returns the SAME shared `thai`-subset file for both weights; requesting
+   `wght@400;600` with a woff2-capable but non-variable UA (Firefox 52)
+   yields a distinct static file per weight, which is what we vendored. The
+   static-tree test pins the two files as byte-different so the shared-file
+   mistake cannot regress.
+
+   Inter covers the Latin ranges; the base stack (css/myshop.css) lists
+   `Inter` first, then `"Noto Sans Thai"`, so the per-range @font-face
+   selection below pulls Thai glyphs (U+0E01–0E5B et al.) from Noto and
+   everything else from Inter — no per-element CSS. */
+/* thai */
+@font-face {
+  font-family: 'Noto Sans Thai';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(noto-thai/noto-thai-400.woff2) format('woff2');
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}
+/* thai */
+@font-face {
+  font-family: 'Noto Sans Thai';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(noto-thai/noto-thai-600.woff2) format('woff2');
+  unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC;
+}

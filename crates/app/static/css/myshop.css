@@ -1,0 +1,7 @@
+/* myshop.css — placeholder (myshop-port ticket 05).
+   Ticket 08 replaces this with the adapted spider7 stylesheet: the
+   35-token contract, the `html[data-theme]` blocks (the five demo
+   store-theme palettes + `default` + office `dark`), and the kept
+   components (.card, .btn-primary, .field, the myshop-table* region,
+   the launcher card grid). */
+body{ margin:0; font-family:Inter,"Noto Sans Thai",sans-serif; }

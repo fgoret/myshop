@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/common", "crates/core", "crates/app", "crates/mock"]
+
+[workspace.lints.rust]
+# No hand-rolled `unsafe`; the synchronous `mysql` driver and `std` are enough.
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Shared clippy rules live here. The finishing gate (`cargo clippy --all-targets
+# -- -D warnings`) promotes any warning to an error, so keep the tree clean.
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+regex = "1"
+indexmap = "2"
+rust_decimal = "1"
+base64 = "0.22"
+md5 = "0.7"
+mysql = "28"
+# Picture resize/re-encode for the ported `misc.ImageUtils`. PNG + JPEG only,
+# no default features.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -1,0 +1,13 @@
+# Cap build parallelism at 1: each rustc already runs a ~16-thread internal
+# codegen pool that `jobs` does not cap, so parallel crates oversubscribe the
+# box (the spider7 measurement: 4 parallel crates peaked at load 37 vs ~9 with
+# one rustc) and freeze everything. One rustc at a time keeps the box
+# responsive; it also caps memory pressure.
+[build]
+jobs = 1
+
+# Run the libtest harness single-threaded (equivalent to `cargo test
+# -- --test-threads=1`). force=true so this overrides a RUST_TEST_THREADS
+# already set in the shell.
+[env]
+RUST_TEST_THREADS = { value = "1", force = true }
