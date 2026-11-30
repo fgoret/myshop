@@ -1,0 +1,21 @@
+# Rust build artifacts
+/target
+
+# Editors / tooling
+*.swp
+.DS_Store
+.idea/
+
+# zvec-grep local search index
+.zvec-grep/
+
+# Playwright e2e (web-port 06)
+e2e/node_modules/
+e2e/playwright-report/
+e2e/test-results/
+
+# Qwen Code: ignore session scratch, but track shared settings + team memory
+.qwen/*
+!.qwen/settings.json
+!.qwen/team-memory/
+!.qwen/team-memory/**
