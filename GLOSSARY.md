@@ -1,0 +1,37 @@
+# MyShop
+
+Proof-of-concept Rust CGI port of the upstream storefront and settings office, built on the spider7 conventions.
+
+## Language
+
+**Store**:
+One tenant's shop, a row in `stores` addressed by its `store_slug` (the `s=` URL param).
+_Avoid_: tenant, business, shop
+
+**Storefront**:
+The customer-visible surface (`m=shop`): home, products, product detail, search, cart, checkout, order lookup.
+_Avoid_: customer app, public site
+
+**Office**:
+The shop-owner-facing back-office surface (`m=office`): store settings, theme picker, product management. Unauthenticated in the PoC.
+_Avoid_: admin, back office (in code), My Business
+
+**Store theme**:
+The design-token palette a store owner pins for their storefront (`theme_settings.theme_key`): one of the five ported upstream Standard keys or the `default` house palette. Fixed for visitors — not visitor-selectable on the storefront.
+_Avoid_: skin, look
+
+**Office theme**:
+The light/dark choice for the office surface, held in the browser (localStorage), not in the database.
+_Avoid_: mode
+
+**Default store**:
+The store served when `s=` is absent or unknown — the first seeded store, deterministic.
+_Avoid_: fallback store
+
+**Census**:
+The demo dataset `MockMyshop` generates (stores, products with images, orders); the single source of test data (spider7 ADR-0011).
+_Avoid_: fixtures, seed data
+
+**MyShop**:
+This port's product brand, replacing every upstream trace (wordmark, copy, og:site_name, health payload).
+_Avoid_: upstream, My Store

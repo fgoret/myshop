@@ -1,0 +1,93 @@
+Type: wayfinder:map
+
+# MyShop port (upstream → Rust CGI) — wayfinding map
+
+## Destination
+
+A working `myshop.cgi` — a Rust true-CGI program built strictly on the spider7
+conventions — that recreates the upstream core at two levels: a customer-facing
+**storefront** (browse / cart / checkout / order lookup across five demo stores,
+each pinned to one of five ported upstream themes, no visitor theme override) and a
+no-auth **back office** (store settings, theme picker, product CRUD, light + dark).
+MySQL `myshop` / `test-myshop` over the local socket; fully static ELF served by
+local Apache at `/myshop/`; demo data from the mock crate. The single source of
+truth for scope, routes, schema, theming, deploy, and tests is
+`.scratch/myshop-port/spec.md`.
+
+## Notes
+
+- **Domain**: proof-of-concept port. Source app: `/home/fg/dev/tonkla/<upstream>`
+  (Scala/Postgres, hand-rolled HTTP). Framework: `/home/fg/dev/spider7`
+  (Rust true-CGI/MySQL). No code sharing between the projects — copy what is needed
+  into this repo; the source trees stay read-only.
+- **Spec**: read `.scratch/myshop-port/spec.md` before working any ticket; it is
+  authoritative where this map is terse.
+- **Skills**: `tdd` (spawn/live-DB pins with the feature), `code-review`,
+  `domain-modeling` (the root `GLOSSARY.md` is live — use its terms), `research`,
+  `prototype` (only if visual fidelity needs a fidelity check).
+- **Standing preferences (locked in the charting grill, 2026-11-30)**:
+  - **True CGI** (spider7 ADR-0001): env + stdin → `AppRequest` → `m`/`c`/`a` module
+    routers → `AppResponse::{Html, Redirect, Binary}` → stdout; absent/empty
+    `m`/`c`/`a` default to home; present-but-unknown `m` → 404 HTML; `<!-- stats: … -->`
+    trailer; logging to stderr.
+  - **Routing**: `m`/`c`/`a` + `s=<slug>` store param; storefront `m=shop`, back
+    office `m=office`, landing `m=home` (spec §3.1–3.2).
+  - **Crate shape**: four-crate mirror — `common` copied wholesale, `core` adapted
+    (re-keyed coreutils + `models/shop`), `app` = the `myshop` binary
+    (framework + home + shop + office + static), `mock` = `MockMyshop` (ADR-0002).
+  - **DB**: MySQL over `/run/mysqld/mysqld.sock`, user `fg`, no password;
+    `myshop` production / `test-myshop` test; `MYSHOP_DB_NAME` /
+    `MYSHOP_TEST_DB_NAME` overrides; schema = ORM DDL from table descriptors, no
+    migration framework (spec §5: the faithful 8-table port).
+  - **Themes** (ADR-0001): storefront themes are store attributes pinned in
+    `theme_settings` (five upstream Standard keys + `default` house fallback, no
+    visitor select); the office offers light + dark, visitor-selectable via
+    localStorage. One hand-written `myshop.css` on spider7's 35-token contract.
+  - **Sessions**: OnDisk, cookies `mshop` / `mshop_lang`, dir
+    `/opt/www/myshop/sessions` (`MYSHOP_SESSIONS_DIR`); cart only, no auth.
+  - **HTML/JS**: maud fragments; vendored htmx + ADR-0008 htmx-aware responses;
+    EN/TH chrome via `t(lang,en,th)`; demo content English-only.
+  - **Delivery**: fully static unstripped ELF (spider7 ADR-0006 flag set) +
+    `/opt/www/myshop/static/` via Apache `+ExecCGI`; `deploy-myshop` modeled on
+    `deploy-app` with five smoke checks (spec §7).
+  - **Tests**: `MockMyshop` census is the single source of test data (spider7
+    ADR-0011); spawn harness pins wire bytes; live-DB tests skip gracefully when
+    the socket is down; Playwright e2e in `e2e/` (`@playwright/test ~1.63`
+    zero-download pin, serial) against the installed binary (spec §8).
+  - **Gates**: `cargo fmt --check`, `clippy --all-targets -- -D warnings`,
+    `cargo test`; `unsafe_code = "forbid"` except the binary's `allocator.rs`;
+    commit cadence `feat(…)` → `test(…)` → `docs(…)` per ticket.
+- **This effort carries execution into the map**: the `task` tickets are
+  build/port steps, worked via `/implement ticket NN in myshop-port`.
+
+## Decisions so far
+
+<!-- one line per closed ticket: gist + link; research tickets 01–03 resolve on
+     throwaway research/<name> branches, pointers land here as their findings merge -->
+
+## Not yet specified
+
+- **Office UI pattern choice**: dynamic table (spider7 ADR-0010) vs plain list for
+  the product list, and the htmx interaction patterns for office forms — sharpens
+  as ticket 03's findings land.
+- **Theme-picker swatch rendering**: how the available palettes preview in the
+  picker (CSS-variable swatches vs rendered thumbnails) — decided in ticket 12.
+- **Cart store-scoping rule**: how cart lines behave across `s=` switches —
+  follows ticket 01's findings, decided in ticket 10.
+- **e2e host pin**: which `HTTP_HOST`/`baseURL` the installed binary is pinned to
+  (spider7 pins a host → site key) — settled in ticket 15.
+- **Glossary growth**: office/storefront vocabulary sharpens as tickets 12–13
+  land (`domain-modeling`).
+
+## Out of scope
+
+- All authentication (platform, Google, shopper accounts) and all payments
+  (Stripe elements/webhooks, subscriptions, manual) — spec §3.3.
+- upstream platform/landing pages; owner-console surfaces beyond the settings
+  office (dashboard, profile, store builder, billing); translations service;
+  email campaigns.
+- Collections, gift cards, blog, policies, custom pages, product reviews, QR table
+  ordering, newsletter, analytics/visit, shipping (`external_order_shipping`).
+- spider7's `api` (JSON CGI) product, `spider-mock` CLI crate, bank/fo domain
+  modules; the source app's JS theme engine (StoreBlocks), view-transition/spring
+  animation CSS, premium/core theme sets.
