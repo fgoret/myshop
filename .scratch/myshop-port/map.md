@@ -66,6 +66,7 @@ truth for scope, routes, schema, theming, deploy, and tests is
      throwaway research/<name> branches, pointers land here as their findings merge -->
 
 - [01 — upstream storefront semantics: cart, checkout, order, media, search](issues/01-storefront-semantics.md): cart is browser localStorage keyed per slug (no TTL, qty 1–99, minor-unit totals); order numbers are `ST-` + 12 random uppercase hex chars, fresh orders `pending`/`unpaid`/`pending`; `checkout_sessions` is legacy (provider default `stripe`, 1 h expiry); major→minor conversion happens at payload build and is re-verified at placement; `products.image` references the media row id (not storage_key), slots `product`/`logo`/`cover`/`blog`, w240/480/800 variants droppable; search is client-side substring over the shipped product list; home = hero banner + first-8 featured grid; order lookup authenticates by the unguessable ST- key alone.
+- [02 — upstream Standard theme palettes: extract the design tokens](issues/02-theme-palettes.md): all five are light, zero-shadow, ink-accented (only pepita is chromatic, coral #c2410c); per-theme 35-token tables extracted with gaps flagged (no display-font, secondary-accent, product-stage, or dark-band token in spider7).
 
 ## Not yet specified
 
