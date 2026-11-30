@@ -67,6 +67,13 @@ truth for scope, routes, schema, theming, deploy, and tests is
 
 ## Not yet specified
 
+- **Per-theme display fonts + token gaps** (from research 02, 2026-11-30): all five
+  upstream themes self-host a distinct wordmark/display face (Syncopate 700,
+  Bodoni Moda 700, Bricolage 800, Cormorant Garamond 600, Archivo Black 400) and the
+  35-token contract has no slot for their secondary accents, pepita's per-product
+  stage pastels, or hedgerow/kinema's dark bands. Ticket 08 decides: vendor the
+  five display woff2s (heavier, faithful) vs Inter/Noto-only with per-theme
+  weight/tracking tweaks (lighter, hedgerow diverges most).
 - **Office UI pattern choice**: dynamic table (spider7 ADR-0010) vs plain list for
   the product list, and the htmx interaction patterns for office forms — sharpens
   as ticket 03's findings land.
