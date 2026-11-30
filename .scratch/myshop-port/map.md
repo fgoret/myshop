@@ -65,6 +65,8 @@ truth for scope, routes, schema, theming, deploy, and tests is
 <!-- one line per closed ticket: gist + link; research tickets 01–03 resolve on
      throwaway research/<name> branches, pointers land here as their findings merge -->
 
+- [03 — Spider7 office/back-office UI patterns: the reference for m=office](issues/03-spider7-office-patterns.md): product list on the shared `dynamic_table` chunk contract (a ~24-row set renders fully in one request) and office forms on the `banks_controller` shape — classic POST, in-view error box, one-shot flash + redirect; htmx/`View<P>` only where ADR-0008/0003 apply.
+
 ## Not yet specified
 
 - **Office UI pattern choice**: dynamic table (spider7 ADR-0010) vs plain list for
