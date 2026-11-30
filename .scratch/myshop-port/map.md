@@ -65,6 +65,8 @@ truth for scope, routes, schema, theming, deploy, and tests is
 <!-- one line per closed ticket: gist + link; research tickets 01–03 resolve on
      throwaway research/<name> branches, pointers land here as their findings merge -->
 
+- [01 — Vendiac storefront semantics: cart, checkout, order, media, search](issues/01-vendiac-storefront-semantics.md): cart is browser localStorage keyed per slug (no TTL, qty 1–99, minor-unit totals); order numbers are `ST-` + 12 random uppercase hex chars, fresh orders `pending`/`unpaid`/`pending`; `checkout_sessions` is legacy (provider default `stripe`, 1 h expiry); major→minor conversion happens at payload build and is re-verified at placement; `products.image` references the media row id (not storage_key), slots `product`/`logo`/`cover`/`blog`, w240/480/800 variants droppable; search is client-side substring over the shipped product list; home = hero banner + first-8 featured grid; order lookup authenticates by the unguessable ST- key alone.
+
 ## Not yet specified
 
 - **Per-theme display fonts + token gaps** (from research 02, 2026-11-30): all five
