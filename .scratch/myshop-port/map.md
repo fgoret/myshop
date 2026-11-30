@@ -65,6 +65,8 @@ truth for scope, routes, schema, theming, deploy, and tests is
 <!-- one line per closed ticket: gist + link; research tickets 01–03 resolve on
      throwaway research/<name> branches, pointers land here as their findings merge -->
 
+- [02 — upstream Standard theme palettes: extract the design tokens](issues/02-theme-palettes.md): all five are light, zero-shadow, ink-accented (only pepita is chromatic, coral #c2410c); per-theme 35-token tables extracted with gaps flagged (no display-font, secondary-accent, product-stage, or dark-band token in spider7).
+
 ## Not yet specified
 
 - **Office UI pattern choice**: dynamic table (spider7 ADR-0010) vs plain list for
