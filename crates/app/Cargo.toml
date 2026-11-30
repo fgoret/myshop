@@ -1,0 +1,44 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+# The HTML web-app binary is `myshop` (installed as `myshop.cgi`, spec §7);
+# the crate is named `app` (the ADR-0002 four-crate mirror of spider7), so
+# the binary is re-named off the package name. Cargo exposes the built
+# binary to this crate's integration tests as `CARGO_BIN_EXE_myshop`.
+[[bin]]
+name = "myshop"
+path = "src/main.rs"
+
+# This package does NOT use `lints.workspace = true`: cargo refuses to
+# merge a package's own lints with inherited ones (a non-empty `[lints.*]`
+# under `workspace = true` is a hard manifest error), and the memory guard
+# module (`src/allocator.rs`, `unsafe impl GlobalAlloc`) needs
+# `unsafe_code` downgraded from the workspace's `forbid` to `deny` so its
+# module-level `#![allow(unsafe_code)]` takes effect — cargo passes
+# `forbid` to rustc as `-F unsafe-code` and a command-line `forbid` cannot
+# be overridden in source (E0453 "allow(unsafe_code) incompatible with
+# previous forbid"). `deny` keeps error-level behavior for everything
+# outside the allowed module.
+[lints.rust]
+unsafe_code = "deny"
+
+# Restates the workspace root's `[workspace.lints.clippy]` (currently
+# empty) — keep in sync if shared clippy rules are added there.
+[lints.clippy]
+
+[dependencies]
+common = { path = "../common" }
+core = { path = "../core" }
+maud = "0.27"
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+
+# ADR-0011 (spider7): the spawn tests seed their dedicated schemas off the
+# mock module's `MockMyshop::generate` census (the single source of test
+# data) — wired up in ticket 07.
+[dev-dependencies]
+mock = { path = "../mock" }
