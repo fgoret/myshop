@@ -1,6 +1,7 @@
 # MyShop PoC — port specification
 
-**Status**: draft for owner review — tickets are cut from this spec after sign-off.
+**Status**: approved in the charting grill (2026-11-30); the effort's tickets are cut
+from this spec and carry it forward.
 **Effort**: `myshop-port` (wayfinder map to follow at `.scratch/myshop-port/map.md`)
 
 ## 1. Destination
@@ -12,7 +13,7 @@ spider7 framework conventions — that recreates the core of the Vendiac applica
 - **Storefront** (customer-visible): five demo stores in one database, each rendering
   one of the five Vendiac "Standard" store themes (pinned per store, not visitor-
   selectable). Browse (home, all products, product detail, search), cart, checkout
-  with no real payment (orders land as *pending*), and order lookup.
+  with no real payment (orders land as pending / unpaid), and order lookup.
 - **Back office** (shop-owner level): store settings (info + the store's theme picked
   from the available list), product management (list / create / edit / delete), all in
   one spider7-style UI with **light and dark** themes, visitor-switchable. No
@@ -122,7 +123,8 @@ the default store's storefront and the office); unknown `m` → 404 HTML page.
 - All authentication: platform login/signup, Google OAuth, owner sessions, per-store
   shopper accounts. The OnDisk session exists **only** to carry the cart.
 - All payments: Stripe (elements, webhooks, manual payments), subscription/billing
-  machinery. Orders are placed directly with `payment_status = 'pending'`.
+  machinery. Orders are placed directly with `payment_status = 'unpaid'`
+  (source fidelity per research 01).
 - Platform/landing pages (vendiac.com marketing), the rest of the owner console
   (dashboard, profile, store builder, billing), translations service, email campaigns.
 - Shipping: `external_order_shipping` is not ported; checkout captures name + email
@@ -261,9 +263,10 @@ Notes:
 - **Price units**: vendiac keeps `products.price` in major units
   (`DECIMAL(15,2)`) but all order amounts in minor units. The port keeps that
   split and converts at checkout (faithful quirk, pinned by a unit test).
-- **Product → image link**: `products.image` carries the media `storage_key`
-  (one media row per product, `slot = 'product'`); the detail page resolves it via
-  `storefront_media` and renders the `c=media` route URL.
+- **Product → image link**: `products.image` carries
+  `storefront-media:<media row id>` (source semantics per research 01, not the
+  `storage_key`; one media row per product, `slot = 'product'`); the detail page
+  resolves the row id via `storefront_media` and renders the `c=media` route URL.
 - `orders`/`order_items` are seeded read-only; the app only inserts.
 - `theme_settings.settings_json`/`sections_json` are ported but unused by the
   server (kept for faithfulness; seed NULL or `{}`).
@@ -281,9 +284,10 @@ census, on any open non-production schema:
   (en copy), each with one `storefront_media` row whose **image bytes are generated
   PNGs** (the `image` crate: deterministic per-product palette/gradient, 640×480),
   `mime_type = image/png`.
-- **5 seeded orders** (varied `order_number`s, `payment_status` pending/paid mix)
+- **5 seeded orders** (varied `order_number`s, `payment_status` unpaid/paid mix)
   so the order-lookup page is demoable without a fresh checkout.
-- Order numbers: `ST-XXXXXXXXXXXX` shape kept (it is format, not branding).
+- Order numbers: `ST-` + 12 random uppercase hex chars (the exact source format,
+  research 01 — it is format, not branding).
 
 ## 7. Deployment & environment
 
@@ -349,3 +353,10 @@ census, on any open non-production schema:
     product CRUD; no auth; unauthenticated direct access via `m=office`.
 11. **Product images** — mock/office-generated deterministic PNGs in
     `storefront_media` (no uploads, no new dependencies).
+12. **Fresh-order statuses** — `status='pending'`, `payment_status='unpaid'`,
+    `delivery_status='pending'` (source values per research 01).
+13. **Product → image reference** — `products.image` =
+    `storefront-media:<media row id>` (source semantics per research 01).
+14. **Cart storage** — the source keeps the cart in per-slug browser localStorage;
+    the port deliberately carries it in the server-side OnDisk session instead
+    (spec §4.4) — a conscious deviation pinned by the research findings.
