@@ -8,3 +8,5 @@ workspace = true
 
 [dependencies]
 common = { path = "../common" }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }

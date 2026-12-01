@@ -1,11 +1,25 @@
-//! The MyShop store domain — placeholder (myshop-port ticket 05).
-//!
-//! Ticket 06 fills this with the spec §5 faithful-minimal port of the eight
+//! The MyShop store domain — the spec §5 faithful-minimal port of the eight
 //! source catalog/order tables as the common ORM's table descriptors +
-//! domain types:
+//! domain types (myshop-port ticket 06):
 //! `stores`, `products`, `store_products`, `storefront_media`, `orders`,
-//! `order_items`, `checkout_sessions`, `theme_settings` — plus the module's
-//! `DbConfiguration` (the `ShopDatabase` analog of spider7's
-//! `BankDatabase` / `FODatabase`: the registered schema names + the owned
-//! model tables) that the app's shop/office modules and the mock's
+//! `order_items`, `checkout_sessions`, `theme_settings` — plus the major↔minor
+//! price conversion ([`price`]) and the module's
+//! [`shop_database::ShopDatabase`] registry (the `ShopDatabase` analog of
+//! spider7's `BankDatabase`: the registered schema names + the owned model
+//! tables) that the app's shop/office modules and the mock's
 //! `MockMyshop::generate` seed through.
+//!
+//! DDL source of record: `tonkla/<upstream>/app/src/test/resources/schema.sql`
+//! (read-only); the spec §5 column lists are the keep/drop authority.
+
+pub mod bigint_field;
+pub mod checkout_session;
+pub mod order;
+pub mod order_item;
+pub mod price;
+pub mod product;
+pub mod shop_database;
+pub mod store;
+pub mod store_product;
+pub mod storefront_media;
+pub mod theme_settings;
