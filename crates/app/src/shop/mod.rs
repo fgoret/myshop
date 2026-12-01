@@ -27,9 +27,9 @@
 //!   by the unguessable `ST-` order number alone; the page's store
 //!   context is the order's own store — ticket 11).
 
-mod cart;
+pub(crate) mod cart;
 mod catalog;
-mod checkout;
+pub(crate) mod checkout;
 mod format;
 mod shop_controller;
 mod views;

@@ -1,7 +1,7 @@
 # 12 — Office: shell, store settings, and theme picker
 
 Type: task
-Status: open
+Status: claimed
 Blocked by: 03, 08
 
 ## Question
