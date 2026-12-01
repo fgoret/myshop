@@ -18,12 +18,18 @@
 //!   (ticket 10: the store-scoped lines, the qty steppers, the
 //!   minor-unit total, the checkout CTA; htmx-aware per ADR-0008);
 //! - `c=media` + `id` — the binary image route (the re-derived bytes +
-//!   the row's `Content-Type`; unknown id → 404).
-//!
-//! The checkout / order screens land in ticket 11.
+//!   the row's `Content-Type`; unknown id → 404);
+//! - `c=checkout` (+ `a=do_place`) — the checkout form (name + email,
+//!   the cart's lines and total) and the order placement (the
+//!   transaction across `orders` + `order_items` + `checkout_sessions`,
+//!   ticket 11; htmx-aware per ADR-0008);
+//! - `c=order` + `num` — the order confirmation / lookup (authenticated
+//!   by the unguessable `ST-` order number alone; the page's store
+//!   context is the order's own store — ticket 11).
 
 mod cart;
 mod catalog;
+mod checkout;
 mod format;
 mod shop_controller;
 mod views;

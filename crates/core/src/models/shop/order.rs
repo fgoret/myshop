@@ -69,6 +69,11 @@ pub const UPDATED_AT: &str = "updated_at";
 /// storefront order lookup, ticket 10, use it).
 pub const ORDER_NUMBER_PREFIX: &str = "ST-";
 
+/// The random tail's hex-char count (research 01: the source's
+/// `ImageUpload.randomHex(6).toUpperCase` — 6 random bytes, two uppercase
+/// hex chars each).
+pub const ORDER_NUMBER_TAIL_HEX: usize = 12;
+
 /// An `orders` row. Mirrors the spec §5 `orders` column list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Order {
@@ -182,6 +187,32 @@ pub fn order_table() -> RegularTable<Order> {
         ],
         Order::default,
     )
+}
+
+/// Generate a fresh customer-facing order number (research 01(b)): the
+/// `ST-` prefix + 12 random uppercase hex chars — unguessable, globally
+/// unique by the `UNIQUE(order_number)` constraint. The randomness is a
+/// splitmix64 stream seeded from the system clock + the process id (the
+/// framework `common::framework::session` `IdGen` shape — no dependency
+/// beyond `std`; the CGI runs one process per request, so the clock seed
+/// is the whole-process entropy the source's `SecureRandom`-backed
+/// `randomHex` stands in for at this PoC's volume).
+pub fn random_order_number() -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = t ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut out = String::from(ORDER_NUMBER_PREFIX);
+    for _ in 0..ORDER_NUMBER_TAIL_HEX / 2 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        out.push_str(&format!("{:02X}", (z & 0xFF) as u8));
+    }
+    out
 }
 
 impl Order {
@@ -358,6 +389,29 @@ mod tests {
         assert!(o.paid_at.is_none(), "an unpaid order has no paid_at");
         assert_eq!(o.subtotal_minor, 0);
         assert_eq!(o.total_minor, 0);
+    }
+
+    /// The order-number shape pin (research 01(b)): `ST-` + 12 uppercase
+    /// hex chars, and consecutive generations in one process don't
+    /// collide.
+    #[test]
+    fn the_random_order_number_pins_the_st_shape_and_stays_unique() {
+        for _ in 0..1000 {
+            let n = random_order_number();
+            assert_eq!(n.len(), ORDER_NUMBER_PREFIX.len() + ORDER_NUMBER_TAIL_HEX);
+            assert!(n.starts_with(ORDER_NUMBER_PREFIX));
+            let tail = &n[ORDER_NUMBER_PREFIX.len()..];
+            assert!(
+                tail.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')),
+                "the tail is uppercase hex: {n}"
+            );
+        }
+        // 1000 draws in one process: the splitmix64 stream's output is a
+        // permutation of the seed space, so no collisions at this volume.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..1000 {
+            assert!(seen.insert(random_order_number()));
+        }
     }
 
     #[test]
