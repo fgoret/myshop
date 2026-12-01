@@ -14,11 +14,15 @@
 //! - `c=product` + `id` — the detail (image via the `c=media` route URL
 //!   resolved through `storefront_media`, price in the store's currency,
 //!   the add-to-cart CTA);
+//! - `c=cart` (+ `a=do_add` / `a=do_remove`) — the session-bag cart
+//!   (ticket 10: the store-scoped lines, the qty steppers, the
+//!   minor-unit total, the checkout CTA; htmx-aware per ADR-0008);
 //! - `c=media` + `id` — the binary image route (the re-derived bytes +
 //!   the row's `Content-Type`; unknown id → 404).
 //!
-//! The cart / checkout / order screens land in tickets 10–11.
+//! The checkout / order screens land in ticket 11.
 
+mod cart;
 mod catalog;
 mod format;
 mod shop_controller;

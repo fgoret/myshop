@@ -21,6 +21,18 @@
 //!   deterministic generator, `core::models::shop::product_image` —
 //!   the ticket-09 seam; no blob column, spec §5) under the row's
 //!   `mime_type`; unknown `id` → the binary 404.
+//! - `c=cart`: the cart page — the bag's lines resolved against the
+//!   store catalog (image, name, unit price, the qty steppers, remove),
+//!   the minor-unit subtotal in the store's currency, the checkout CTA
+//!   (`c=checkout`, ticket 11), the empty state.
+//! - `c=cart` + `a=do_add` / `a=do_remove`: the cart mutations,
+//!   htmx-aware (ADR-0008): the `#cart-region` fragment for the hx
+//!   wire, the classic 302 back to `c=cart` for no-JS — both carry the
+//!   `Set-Cookie` session write-back (the guest session, spec §4.4).
+//!   Validation: the product exists, is visible, belongs to the
+//!   resolved store (unknown → flash, no line created); qty bounds
+//!   1–99 (research 01(a)); lines are store-scoped in the session bag
+//!   (`shop::cart`).
 //! - any other `c`: a 404 full page on the storefront shell.
 //!
 //! Provenance: the store dimension is the shared
@@ -43,6 +55,7 @@ use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
 use crate::framework::store_context;
+use crate::shop::cart::{self, CartLine, ResolvedLine};
 use crate::shop::catalog::{self, Listing};
 use crate::shop::views;
 
@@ -61,6 +74,7 @@ impl ShopController {
             Some("search") => search_page(ctx),
             Some("product") => product_page(ctx),
             Some("media") => media_route(ctx),
+            Some("cart") => cart(ctx),
             Some(other) => unknown_controller(ctx, other),
         }
     }
@@ -156,6 +170,23 @@ impl<'a> ShopEnv<'a> {
                 .ok()
                 .flatten(),
             _ => None,
+        }
+    }
+
+    /// The bag's lines resolved against the store catalog (the `c=cart`
+    /// row source): one join-free `listing_for_product` round trip per
+    /// line; the no-DB / no-store degrade is every line's unavailable
+    /// shape.
+    fn resolve_cart(&mut self, lines: &[CartLine]) -> Vec<ResolvedLine> {
+        match (&mut self.db, self.store.as_ref()) {
+            (Some(db), Some(store)) => cart::resolve_lines(db, store.id, lines),
+            _ => lines
+                .iter()
+                .map(|line| ResolvedLine {
+                    line: line.clone(),
+                    listing: None,
+                })
+                .collect(),
         }
     }
 }
@@ -260,6 +291,137 @@ fn media_route(mut ctx: ShopEnv) -> AppResponse {
     }
 }
 
+/// `c=cart` (spec §3.1, ticket 10): the absent-`a` / unknown-`a` arm is
+/// the cart page; `a=do_add` / `a=do_remove` are the cart mutations
+/// (htmx-aware, ADR-0008).
+fn cart(ctx: ShopEnv) -> AppResponse {
+    match ctx.req.action.as_deref() {
+        Some("do_add") => cart_action(ctx, true),
+        Some("do_remove") => cart_action(ctx, false),
+        _ => cart_page(ctx),
+    }
+}
+
+/// The cart page: the bag's lines (store-scoped, `shop::cart`) resolved
+/// against the catalog — the `#cart-region` fragment inside the page
+/// skin; the session's flash rides the framework hook outside the
+/// region. No-DB / no-store degrade: the empty state.
+fn cart_page(mut ctx: ShopEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let lines = ctx
+        .store
+        .as_ref()
+        .map(|s| cart::load_lines(ctx.req, &s.store_slug))
+        .unwrap_or_default();
+    let resolved = ctx.resolve_cart(&lines);
+    AppResponse::html(ctx.render(
+        t(lang, "Cart", "ตะกร้า"),
+        views::cart(lang, ctx.store.as_ref(), &resolved),
+    ))
+}
+
+/// `c=cart` + `a=do_add` / `a=do_remove` (spec §3.1, research 01(a)):
+/// the validated mutation of the resolved store's bag.
+///
+/// **`do_add`** (GET — the ticket-09 pinned product-page CTA, and POST —
+/// the stepper): the product must resolve to a visible listing of the
+/// resolved store; unknown → flash, no line created. Absent `qty`
+/// upserts by increment (new line at 1, existing +1 capped at 99 — the
+/// source's `addToCart`); a present `qty` clamps to 1–99 and upserts
+/// (the stepper's set-to-target).
+///
+/// **`do_remove`** (POST — the stepper's down arm + the line's remove
+/// control): the line is addressed by `id` alone (a remove never
+/// validates the catalog — the bag is what stands). Absent `qty` (or
+/// `qty ≤ 0`) drops the line; a positive `qty` clamps to 1–99 and sets
+/// the line only if it is in the bag.
+///
+/// Both arms prune the bag's stale lines (a line whose product no
+/// longer resolves in the store drops on the next write, when the DB
+/// is open), save the store's key back to the session bag (creating the
+/// guest session on a first write — spec §4.4: the session carries the
+/// cart) + the optional flash, and answer per the wire:
+/// - **htmx** (`HX-Request: true`): 200 + `Set-Cookie` + the
+///   `#cart-region` fragment (the in-place swap, ADR-0008);
+/// - **classic**: 302 back to `c=cart` (store-scoped) + `Set-Cookie`.
+fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
+    let lang = ctx.lang();
+    let slug = ctx
+        .store
+        .as_ref()
+        .map(|s| s.store_slug.clone())
+        .unwrap_or_default();
+    let id = positive_id(ctx.req);
+    let qty_param = ctx
+        .req
+        .params
+        .get("qty")
+        .and_then(|s| s.trim().parse::<i32>().ok());
+
+    let unavailable = t(
+        lang,
+        "That product is no longer available.",
+        "สินค้านี้ไม่พร้อมจำหน่ายแล้ว",
+    );
+
+    let mut flash: Option<&str> = None;
+    let mut lines = if ctx.store.is_some() {
+        cart::load_lines(ctx.req, &slug)
+    } else {
+        Vec::new()
+    };
+
+    if let Some(pid) = id {
+        if is_add {
+            // The validation arm: exists, visible, belongs to the
+            // resolved store (the join-free ticket-09 catalog seam).
+            match ctx.listing_for(pid) {
+                Some(_listing) => match qty_param {
+                    None => cart::add_one(&mut lines, pid),
+                    Some(q) => cart::set_qty(&mut lines, pid, q),
+                },
+                None => flash = Some(unavailable),
+            }
+        } else {
+            match qty_param {
+                Some(q) if q > 0 => cart::set_qty_if_present(&mut lines, pid, q),
+                // Absent `qty`, or a clamped-to-0 target (≤ 0): the line
+                // drops; an absent id is a silent no-op.
+                _ => cart::remove_line(&mut lines, pid),
+            }
+        }
+    } else if is_add {
+        // An absent / malformed `id` on `do_add` is the unknown-product
+        // arm: the flash, no line.
+        flash = Some(unavailable);
+    }
+
+    // The stale-line prune: with the DB open, a line whose product no
+    // longer resolves in the resolved store drops on this write (the
+    // read page renders the unavailable shape until then).
+    let mut pruned = lines;
+    if ctx.db.is_some() {
+        pruned.retain(|l| ctx.listing_for(l.product_id).is_some());
+    }
+
+    let session_id = if ctx.store.is_some() {
+        cart::save_cart(ctx.req, &slug, &pruned, flash)
+    } else {
+        // No resolved store: no slug to key the bag under — the flash
+        // (if any) still rides back to the redirected page.
+        cart::save_flash(ctx.req, flash)
+    };
+    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+
+    if ctx.req.hx_request {
+        let resolved = ctx.resolve_cart(&pruned);
+        let body = views::cart_region(lang, ctx.store.as_ref(), flash, &resolved).into_string();
+        AppResponse::html_hx(body, Some(cookie), None)
+    } else {
+        AppResponse::redirect(views::cart_href(ctx.store.as_ref()), Some(cookie))
+    }
+}
+
 /// An unknown `c` under the shop controller: a 404 full page on the
 /// storefront shell (the store dimension still resolves — the 404 reads
 /// in the store's theme).
@@ -347,6 +509,83 @@ mod tests {
             status_of(&ShopController::dispatch(&spawn("m=shop&c=nosuch"))),
             404,
             "unknown c → 404"
+        );
+    }
+
+    /// The no-DB `c=cart` arms: the page degrades to the 200 empty state
+    /// (the region + the empty message, no lines), and `do_add` answers
+    /// the classic 302 + the `mshop` guest-session `Set-Cookie` (the
+    /// store is unresolved — the `Location` carries no `s=`; the flash
+    /// rides the session back to the redirected page).
+    #[test]
+    fn the_no_db_cart_degrades_the_page_and_the_action_shapes() {
+        let dir =
+            std::env::temp_dir().join(format!("myshop_ctrl_cart_no_db_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.to_str().unwrap().to_string();
+
+        fn spawn(req_query: &str, sessions_dir: &str) -> AppRequest {
+            AppRequest::from_env(
+                vec![
+                    ("QUERY_STRING".to_string(), req_query.to_string()),
+                    ("HTTP_HOST".to_string(), "myshop".to_string()),
+                    (
+                        "MYSHOP_DB_NAME".to_string(),
+                        "myshop-port-test-no-db".to_string(),
+                    ),
+                    ("MYSHOP_SESSIONS_DIR".to_string(), sessions_dir.to_string()),
+                ],
+                "",
+            )
+        }
+        // The page: the 200 empty state.
+        let resp = ShopController::dispatch(&spawn("m=shop&c=cart", &dir));
+        let AppResponse::Html { status, body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(status, 200, "the no-DB cart page is a 200");
+        assert!(
+            body.contains(r#"id="cart-region""#) && body.contains("Your cart is empty"),
+            "the empty-state region: {body}"
+        );
+        // The action: the classic 302 (no `s=` — no resolved store) +
+        // the guest session's `Set-Cookie`.
+        let resp = ShopController::dispatch(&spawn("m=shop&c=cart&a=do_add&id=1", &dir));
+        let AppResponse::Redirect { url, set_cookie } = resp else {
+            panic!("expected the Redirect arm: {resp:?}");
+        };
+        assert_eq!(url, "?m=shop&c=cart", "the no-store cart target");
+        let cookie = set_cookie.expect("the session write-back rides the cookie");
+        assert!(
+            cookie.starts_with("mshop=")
+                && cookie.ends_with("; Path=/; HttpOnly")
+                && cookie.len() > "mshop=; Path=/; HttpOnly".len(),
+            "the mshop guest-session cookie: {cookie}"
+        );
+        // The htmx arm of the same action: the 200 fragment, no redirect.
+        let mut req = spawn("m=shop&c=cart&a=do_add&id=1", &dir);
+        req.hx_request = true;
+        let resp = ShopController::dispatch(&req);
+        let AppResponse::Html {
+            status,
+            body,
+            set_cookie,
+            hx_redirect,
+        } = resp
+        else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(status, 200);
+        assert!(set_cookie.is_some(), "the fragment carries the cookie");
+        assert!(hx_redirect.is_none(), "no navigation on the in-place swap");
+        assert!(
+            body.starts_with(r#"<div id="cart-region">"#),
+            "the fragment is the cart region alone: {body}"
+        );
+        assert!(
+            body.contains("That product is no longer available."),
+            "the unknown-product flash in the fragment: {body}"
         );
     }
 
