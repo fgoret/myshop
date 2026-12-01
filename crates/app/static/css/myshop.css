@@ -429,6 +429,47 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 /* The storefront 404 bodies. */
 .shop-404{ max-width:30rem; }
 .shop-404 p{ color:var(--text-muted); }
+/* The cart (ticket 10, spec §3.1): the `#cart-region` is the ADR-0008
+   htmx swap target (the do_add / do_remove fragment); the rows keep
+   the `.card` skin + the compact qty-stepper forms + the minor-unit
+   total row (design tokens only). */
+.shop-cart{ max-width:44rem; }
+.shop-cart .card{ padding:1.25rem; }
+.shop-cart .shop-empty{ color:var(--text-muted); text-align:center; }
+.shop-cart .shop-empty p{ margin:0 0 .75rem; }
+.shop-cart .shop-empty .btn-ghost{ width:auto; display:inline-flex; }
+.cart-table{ width:100%; border-collapse:collapse; }
+.cart-table thead th{ font-size:.66rem; font-weight:700; text-transform:uppercase;
+  letter-spacing:.04em; color:var(--text-muted); text-align:left;
+  padding:.35rem .5rem; }
+.cart-table thead th.num, .cart-table td.num{ text-align:right; }
+.cart-table td{ padding:.5rem; font-size:.83rem; color:var(--text-primary);
+  vertical-align:middle; border-bottom:1px solid var(--border-c); }
+.cart-table form{ display:inline; }
+.cart-line-item{ display:flex; align-items:center; gap:.5rem; }
+.cart-line-item img{ width:2.5rem; height:1.875rem; object-fit:cover;
+  border-radius:var(--field-radius); }
+.cart-line-unavailable{ color:var(--text-muted); font-style:italic; }
+.qty-value{ min-width:1.4rem; text-align:center;
+  font-weight:600; font-variant-numeric:tabular-nums; }
+.cart-qty{ display:inline-flex; align-items:center; gap:.3rem; }
+.qty-btn{ width:1.4rem; height:1.4rem; padding:0; display:inline-flex;
+  align-items:center; justify-content:center; border:1px solid var(--border-c);
+  border-radius:var(--field-radius); background:var(--card-bg);
+  color:var(--text-primary); cursor:pointer; font-size:.8rem; line-height:1; }
+.qty-btn:hover:not(:disabled){ border-color:var(--brand); }
+.qty-btn:disabled{ opacity:.4; cursor:not-allowed; }
+.cart-line-end{ width:1.75rem; }
+.cart-line-remove{ background:none; border:none; color:var(--text-muted);
+  cursor:pointer; padding:.25rem; font-size:.8rem; }
+.cart-line-remove:hover{ color:var(--status-stop); }
+.cart-totals{ display:flex; justify-content:space-between; align-items:center;
+  margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--border-c);
+  font-weight:600; }
+.cart-total{ font-size:1.125rem; font-weight:700;
+  font-variant-numeric:tabular-nums; }
+.cart-actions{ margin-top:1rem; }
+.cart-actions .btn-primary{ width:auto; }
 
 /* The ADR-0010 list-table region (ticket 05's `dynamic_table.rs`
    `myshop-table*` contract — spider7's `bank-table*` family

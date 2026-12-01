@@ -8,17 +8,24 @@
 //! (`.shop-banner`, `.shop-empty`, …) is the token-only block in
 //! `static/css/myshop.css` (the storefront screens' section).
 //!
+//! The ticket-10 cart fragments (`cart` / `cart_region` / `cart_line`)
+//! carry the `#cart-region` htmx swap target (ADR-0008): the full page
+//! renders the region inside `.shop-cart`, the `do_add` / `do_remove`
+//! htmx responses return the region alone.
+//!
 //! **Store scoping on the wire**: every inter-page link carries the
 //! resolved store's `&s=<slug>` (spec §3.1), so navigation on a
 //! non-default store never falls back to the default store.
 
 use common::framework::language::Language;
+use core::models::shop::price::{major_to_minor, minor_to_major};
 use core::models::shop::store::Store;
 use maud::html;
 
 use crate::framework::dynamic_table::BARE_CGI;
 use crate::framework::i18n::t;
 use crate::framework::page::Pre;
+use crate::shop::cart::{self, ResolvedLine};
 use crate::shop::catalog::Listing;
 use crate::shop::format::fmt_price;
 
@@ -63,6 +70,34 @@ pub(crate) fn home_href(store: Option<&Store>) -> String {
 
 pub(crate) fn media_href(media_id: i32) -> String {
     format!("?m=shop&c=media&id={media_id}")
+}
+
+pub(crate) fn cart_href(store: Option<&Store>) -> String {
+    format!("?m=shop&c=cart{}", s_param(slug_of(store)))
+}
+
+/// The checkout CTA's target (spec §3.1's `c=checkout` — ticket 11): the
+/// store-scoped cart's next step.
+pub(crate) fn checkout_href(store: Option<&Store>) -> String {
+    format!("?m=shop&c=checkout{}", s_param(slug_of(store)))
+}
+
+/// The cart mutation's action URL (the ticket-10 `a=` convention, the
+/// same param surface the pinned product-page `do_add` CTA carries):
+/// `?m=shop&c=cart&a=<do_add|do_remove>&id=<pid>` + the optional
+/// `&qty=<n>` (the stepper's set-to-target) + the store.
+pub(crate) fn cart_action_url(
+    action: &str,
+    product_id: i32,
+    qty: Option<i32>,
+    store: Option<&Store>,
+) -> String {
+    let mut url = format!("?m=shop&c=cart&a={action}&id={product_id}");
+    if let Some(q) = qty {
+        url.push_str(&format!("&qty={q}"));
+    }
+    url.push_str(&s_param(slug_of(store)));
+    url
 }
 
 /// The add-to-cart CTA target (spec §3.1: `c=cart` + `do_add`, the
@@ -211,6 +246,234 @@ pub fn product_detail(lang: Language, store: Option<&Store>, l: &Listing) -> Pre
                 }
             }
         }
+    }
+}
+
+/// `c=cart` (spec §3.1, ticket 10): the page skin around the
+/// `#cart-region` — the region is the htmx swap target (ADR-0008); the
+/// full-page render's flash rides the framework hook **outside** the
+/// region (`render_page`), so this passes no flash of its own.
+pub fn cart(lang: Language, store: Option<&Store>, resolved: &[ResolvedLine]) -> Pre {
+    html! {
+        div class="shop-cart" {
+            (cart_region(lang, store, None, resolved))
+        }
+    }
+}
+
+/// The `#cart-region` fragment: the lines (image, name, unit price, the
+/// qty steppers, remove), the minor-unit total in the store's currency,
+/// the checkout CTA, or the empty state. The `do_add` / `do_remove`
+/// htmx responses return exactly this fragment (the in-place
+/// `outerHTML` swap; the fragment's own flash arm is the mutation's
+/// feedback on that wire — the full page's hook already shows the
+/// flash on the classic 302).
+pub fn cart_region(
+    lang: Language,
+    store: Option<&Store>,
+    flash: Option<&str>,
+    resolved: &[ResolvedLine],
+) -> Pre {
+    let currency = currency_of(store);
+    html! {
+        div id="cart-region" {
+            @if let Some(f) = flash {
+                div class="flash-message" { (f.to_string()) }
+            }
+            @if resolved.is_empty() {
+                (cart_empty(lang, store))
+            } @else {
+                div class="card" {
+                    table class="cart-table" {
+                        thead {
+                            tr {
+                                th { (t(lang, "Product", "สินค้า")) }
+                                th class="num" { (t(lang, "Price", "ราคา")) }
+                                th class="num" { (t(lang, "Quantity", "จำนวน")) }
+                                th class="num" { (t(lang, "Total", "ยอดรวม")) }
+                                th class="cart-line-end" {}
+                            }
+                        }
+                        tbody {
+                            @for r in resolved {
+                                (cart_line(lang, store, r, currency))
+                            }
+                        }
+                    }
+                    div class="cart-totals" {
+                        span { (t(lang, "Total", "ยอดรวม")) }
+                        span class="cart-total" {
+                            (fmt_price(
+                                Some(minor_to_major(cart::subtotal_minor(resolved))),
+                                currency,
+                            ))
+                        }
+                    }
+                    div class="cart-actions" {
+                        a class="btn-primary" href=(maud::PreEscaped(checkout_href(store))) {
+                            i class="fa-solid fa-lock" {};
+                            (t(lang, "Checkout", "ชำระเงิน"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The empty-cart state (no lines in this store's bag — including the
+/// no-DB / no-store degrade): the message + the back-to-shopping link.
+fn cart_empty(lang: Language, store: Option<&Store>) -> Pre {
+    html! {
+        div class="card shop-empty" {
+            p { (t(lang, "Your cart is empty", "ตะกร้าของคุณว่างเปล่า")) }
+            a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
+                (t(lang, "Continue shopping", "เลือกซื้อต่อ"))
+            }
+        }
+    }
+}
+
+/// The qty stepper's set-to-target form (the ticket-10 `a=` convention,
+/// the htmx in-place swap onto `#cart-region` / the classic POST):
+/// `action` is `"do_add"` (the up arm) or `"do_remove"` (the down arm,
+/// `target` 0 = the line drops); the up form's button is `disabled` at
+/// the 99 cap (the server clamps either way — the pin target).
+fn qty_form(
+    store: Option<&Store>,
+    action: &str,
+    pid: i32,
+    target: i32,
+    disabled: bool,
+    label: &str,
+) -> Pre {
+    let url = cart_action_url(action, pid, Some(target), store);
+    let glyph = if action == "do_add" { "+" } else { "−" };
+    if disabled {
+        html! {
+            form method="post" action=(maud::PreEscaped(url.clone()))
+                hx-post=(url) hx-target="#cart-region" hx-swap="outerHTML" {
+                button class="qty-btn" type="submit" disabled aria-label=(label) {
+                    (glyph.to_string())
+                }
+            }
+        }
+    } else {
+        html! {
+            form method="post" action=(maud::PreEscaped(url.clone()))
+                hx-post=(url) hx-target="#cart-region" hx-swap="outerHTML" {
+                button class="qty-btn" type="submit" aria-label=(label) {
+                    (glyph.to_string())
+                }
+            }
+        }
+    }
+}
+
+/// One cart row: the product (image + name link; the unavailable shape
+/// when the line no longer resolves), the unit price, the qty steppers
+/// (the `do_add` / `do_remove` set-to-target forms — htmx-swapped into
+/// `#cart-region`, classic-POSTed for no-JS), the line total (minor
+/// units, the store's currency), and the remove form (`do_remove`
+/// absent-`qty`).
+fn cart_line(lang: Language, store: Option<&Store>, r: &ResolvedLine, currency: &str) -> Pre {
+    let pid = r.line.product_id;
+    let at_cap = r.line.qty >= cart::CART_QTY_MAX;
+    let remove_url = cart_action_url("do_remove", pid, None, store);
+    html! {
+        tr class="cart-line" {
+            td {
+                @match &r.listing {
+                    Some(l) => {
+                        div class="cart-line-item" {
+                            @if let (Some(mid), Some(w), Some(h)) =
+                                (l.media_id, l.media_width, l.media_height)
+                            {
+                                img src=(maud::PreEscaped(media_href(mid)))
+                                   width=(w) height=(h) alt=(l.name.as_str()) {}
+                            }
+                            a class="shop-product-link"
+                               href=(maud::PreEscaped(product_href(pid, store))) {
+                                (l.name.clone())
+                            }
+                        }
+                    }
+                    None => {
+                        div class="cart-line-item cart-line-unavailable" {
+                            (t(lang, "No longer available", "ไม่พร้อมจำหน่ายแล้ว"))
+                        }
+                    }
+                }
+            }
+            td class="num" {
+                @match &r.listing {
+                    Some(l) => {
+                        (fmt_price(l.price, currency))
+                    }
+                    None => {
+                        "–"
+                    }
+                }
+            }
+            td class="num" {
+                div class="cart-qty" {
+                    @if r.listing.is_some() {
+                        (qty_form(
+                            store,
+                            "do_remove",
+                            pid,
+                            r.line.qty - 1,
+                            false,
+                            t(lang, "Decrease quantity", "ลดจำนวน"),
+                        ))
+                        span class="qty-value" {
+                            (r.line.qty.to_string())
+                        }
+                        (qty_form(
+                            store,
+                            "do_add",
+                            pid,
+                            r.line.qty + 1,
+                            at_cap,
+                            t(lang, "Increase quantity", "เพิ่มจำนวน"),
+                        ))
+                    } @else {
+                        span class="qty-value" {
+                            (r.line.qty.to_string())
+                        }
+                    }
+                }
+            }
+            td class="num" {
+                (line_total(r, currency))
+            }
+            td class="cart-line-end" {
+                form method="post" action=(maud::PreEscaped(remove_url.clone()))
+                    hx-post=(remove_url.clone())
+                    hx-target="#cart-region" hx-swap="outerHTML" {
+                    button class="cart-line-remove" type="submit"
+                        aria-label=(t(lang, "Remove", "ลบ")) {
+                        i class="fa-solid fa-trash-can" {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The line total (minor units, the store's currency display): the
+/// listing's price × qty — `–` when the line has no resolvable price
+/// (the unavailable shape stays out of the math, `shop::cart::subtotal_minor`).
+fn line_total(r: &ResolvedLine, currency: &str) -> String {
+    match &r.listing {
+        Some(l) => match l.price.and_then(major_to_minor) {
+            Some(minor) => fmt_price(
+                Some(minor_to_major(minor * i64::from(r.line.qty))),
+                currency,
+            ),
+            None => "–".into(),
+        },
+        None => "–".into(),
     }
 }
 

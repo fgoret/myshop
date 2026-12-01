@@ -1,7 +1,7 @@
 # 10 — Cart: session-based, htmx-aware
 
 Type: task
-Status: open
+Status: claimed
 Blocked by: 09
 
 ## Question
