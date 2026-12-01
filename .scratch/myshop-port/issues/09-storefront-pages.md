@@ -99,3 +99,32 @@ listing.
 **Price + currency.** `shop/format.rs` shapes only: verbatim major
 `Decimal` + the store currency's symbol (`฿` THB, `$` USD, else the code) —
 "฿150.00" for the census Table Lamp.
+
+**Review adjudications (two-axis pass vs `master`).**
+- **Home banner content** — the spec §3.1 line reads "themed banner
+  (store name, logo, description)". The §5 data model carries no store
+  logo column and no store description column (the census seeds no
+  `slot='logo'` media rows either), so the banner renders what the model
+  backs: name + `business_name` (the ticket body's "description/business
+  name" conflation) + the currency the ticket body adds. No fabricated
+  logo element.
+- **`c=media` serving** — the route serves any valid `storefront_media`
+  row by id (the spec line prescribes only "unknown id → 404"); it does
+  not re-check `store_id` / `deleted_at`, because the only consumers of
+  these URLs are the already-store-scoped screens (the home grid, the
+  detail page) and a soft-deleted row's product leaves the listings, so
+  its URL disappears from the UI.
+- **No-DB `c=product` degrade** — a missing store means no resolvable
+  product, so the `c=product` screen answers its 404 arm (not the empty
+  state) on the no-DB degrade; the list screens keep the 200 empty
+  state. The "never a 500" rule holds throughout.
+- **Spawn-pin exactness** — §8's "exact wire bytes pinned per route" is
+  carried byte-exact by the media pin (the binary body vs the generator
+  + the stored `sha256`/`byte_size`); the HTML route pins assert the
+  content markers, row counts, and wire order (the HTML bodies carry the
+  variable `<!-- stats: mem=… -->` trailer, so full-byte pins would be
+  flake-prone — the spider7 harness convention).
+- **Kept judgement calls** — the `lang` + `Option<&Store>` pair
+  travelling into every view fn (the framework's view-function
+  convention), and the `Listing.image` raw reference field (selected
+  once, consumed by ticket 10's cart seam without a follow-up join).
