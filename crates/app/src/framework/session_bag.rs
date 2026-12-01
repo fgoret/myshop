@@ -66,6 +66,15 @@ pub fn write(req: &AppRequest, module: &str, pairs: &[(String, &str)]) {
     s.save(&req.store());
 }
 
+/// The exact `Set-Cookie` write-back every session write rides with
+/// (ADR-0008: the `mshop=<id>` session id + the exact
+/// `Path=/; HttpOnly` attribute string). One seam the shop's cart /
+/// checkout actions and the office's settings / theme actions both
+/// format through — the wire literal lives in exactly one place.
+pub fn session_cookie(session_id: &str) -> String {
+    format!("mshop={session_id}; Path=/; HttpOnly")
+}
+
 /// Remove a bag value (the selector's `reset` mechanic, ticket 02).
 /// clone→mutate→save; no-op when the request has no session.
 #[allow(dead_code)]

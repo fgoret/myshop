@@ -2071,7 +2071,7 @@ fn the_office_live_shell_pins_the_store_switcher_and_the_home_launcher() {
         );
     }
     assert!(
-        body.contains(r#"<option value="altura"><selected></selected>"#),
+        body.contains(r#"<option value="altura" selected="selected">"#),
         "absent s= resolves the default store, marked: {body}"
     );
     // The landing: the current store card + the three launcher cards
@@ -2095,8 +2095,8 @@ fn the_office_live_shell_pins_the_store_switcher_and_the_home_launcher() {
     let out = spawn_cgi(Some("m=office&c=home&s=sundial"), &db_env);
     let (_headers, body) = wire::split_out(out);
     assert!(
-        body.contains(r#"<option value="sundial"><selected></selected>"#)
-            && !body.contains(r#"<option value="altura"><selected></selected>"#),
+        body.contains(r#"<option value="sundial" selected="selected">"#)
+            && !body.contains(r#"<option value="altura" selected="selected">"#),
         "the switcher marks sundial: {body}"
     );
     assert!(
@@ -2302,8 +2302,9 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
         "the storefront banner follows the do_save: {body}"
     );
 
-    // Restore the census row through the ORM (the pin's write stays out
-    // of the read pre-state).
+    // Restore the four banner fields to the census values through the ORM
+    // (the pin's write stays out of the read pre-state; the restore
+    // refreshes `updated_at`, which no wire pin reads).
     let mut restored = Store::find_by_slug(&mut db, "pepita", &HashSet::new())
         .expect("the pepita row reads back")
         .expect("pepita stands");

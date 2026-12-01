@@ -71,6 +71,7 @@ use crate::framework::i18n::t;
 use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
+use crate::framework::session_bag;
 use crate::framework::store_context;
 use crate::shop::cart::{self, CartLine, ResolvedLine};
 use crate::shop::catalog::{self, Listing};
@@ -449,7 +450,7 @@ fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
         // (if any) still rides back to the redirected page.
         cart::save_flash(ctx.req, flash)
     };
-    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+    let cookie = session_bag::session_cookie(&session_id);
 
     if ctx.req.hx_request {
         let resolved = ctx.resolve_cart(&lines);
@@ -566,7 +567,7 @@ fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
             ) {
                 Ok(number) => {
                     let session_id = cart::save_cart(ctx.req, &slug, &[], None);
-                    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+                    let cookie = session_bag::session_cookie(&session_id);
                     return AppResponse::redirect(
                         views::order_href(&number, ctx.store.as_ref()),
                         Some(cookie),
@@ -596,7 +597,7 @@ fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
         errors.join(" ")
     };
     let session_id = cart::save_cart(ctx.req, &slug, &lines, Some(&msg));
-    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+    let cookie = session_bag::session_cookie(&session_id);
     if ctx.req.hx_request {
         let body = views::checkout_region(lang, ctx.store.as_ref(), Some(&msg), &name, &email)
             .into_string();
