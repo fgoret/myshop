@@ -12,11 +12,14 @@ mod wire;
 
 use common::database::connection::{Database, DbConfig};
 use core::coreutils::myshop_site::MyshopSite;
+use core::models::shop::order::Order;
+use core::models::shop::order_item::{order_item_table, OrderItem, ORDER_ID};
 use core::models::shop::product_image::{product_image_bytes, sha256_hex};
 use core::models::shop::store::{store_table, Store};
 use core::models::shop::storefront_media::StorefrontMedia;
 use core::models::shop::theme_settings::ThemeSettings;
 use std::collections::HashSet;
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// Spawn the built binary with a cleared environment carrying only the
@@ -850,6 +853,39 @@ fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
 // Graceful skip when the socket is down.
 // ---------------------------------------------------------------------------
 
+/// The POST-body twin of [`spawn_cgi`]: the same cleared environment
+/// (the ticket 11 `do_place` pin — `REQUEST_METHOD=POST` + a
+/// form-encoded `CONTENT_LENGTH` + the body on the piped stdin, the way
+/// Apache delivers a classic form POST; the query keeps the routing
+/// fields, the body carries the form fields).
+fn spawn_cgi_post(query: &str, body: &str, extra_env: &[(&str, &str)]) -> std::process::Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_myshop"));
+    cmd.env_clear()
+        .env("REQUEST_METHOD", "POST")
+        .env("SCRIPT_NAME", "/myshop")
+        .env("PATH_INFO", "")
+        .env("CONTENT_LENGTH", body.len().to_string())
+        .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
+        .env("HTTP_HOST", "myshop")
+        .env("QUERY_STRING", query);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the built myshop binary");
+    child
+        .stdin
+        .as_mut()
+        .expect("piped stdin")
+        .write_all(body.as_bytes())
+        .expect("the form body writes");
+    child.wait_with_output().expect("the post request exits")
+}
+
 /// A throwaway sessions dir for one test (unique per name + pid; RUST_
 /// TEST_THREADS=1 keeps the parallel suites from sharing it).
 fn cart_sessions_dir(tag: &str) -> String {
@@ -1316,6 +1352,541 @@ fn the_cart_is_scoped_per_store_in_the_session() {
         session_file(&sessions, &id).contains(r#""cart_altura":"1:1""#),
         "the altura key still carries only product 1"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Ticket 11 spawn pins (spec §8 "checkout place, order") — the storefront
+// write surface against the seeded `test-myshop` census (altura's product 1
+// "Table Lamp" ฿150.00 / product 3 "Linen Throw Pillow" ฿174.00; the five
+// seeded orders incl. the unpaid altura `ST-9F3A7C21B4E8` and the paid
+// hedgerow `ST-8D2B5C60F417`). Each test owns a throwaway
+// `MYSHOP_SESSIONS_DIR`;
+// placement writes to `test-myshop` (the census stays the read pre-state,
+// the placed rows are the delta this ticket asserts). Graceful skip when
+// the socket is down.
+// ---------------------------------------------------------------------------
+
+/// Seed the `altura` bag with product 1 × 2 + product 3 × 1 (the
+/// ticket-10 classic `do_add` wire) and return `(sessions dir, the
+/// established session id, the `MYSHOP_DB_NAME` value)`. Each add
+/// round-trips the previous add's `Set-Cookie` guest session — one bag
+/// across the three spawns.
+fn seed_altura_cart(tag: &str) -> (String, String, String) {
+    let db_env = MyshopSite::Local.test_db_name();
+    let sessions = cart_sessions_dir(tag);
+    let mut cookie: Option<String> = None;
+    for add in [
+        "m=shop&c=cart&a=do_add&id=1&s=altura",
+        "m=shop&c=cart&a=do_add&id=1&s=altura",
+        "m=shop&c=cart&a=do_add&id=3&s=altura",
+    ] {
+        let out = match cookie.as_deref() {
+            Some(c) => spawn_cgi(
+                Some(add),
+                &[
+                    ("MYSHOP_DB_NAME", db_env.as_str()),
+                    ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+                    ("HTTP_COOKIE", c),
+                ],
+            ),
+            None => spawn_cgi(
+                Some(add),
+                &[
+                    ("MYSHOP_DB_NAME", db_env.as_str()),
+                    ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+                ],
+            ),
+        };
+        let (headers, _body) = wire::split_out(out);
+        assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+        assert!(
+            headers
+                .split("\r\n")
+                .any(|l| l == "Location: ?m=shop&c=cart&s=altura"),
+            "the add bounces to the store-scoped cart: {headers}"
+        );
+        let id = mshop_session_id(&headers).expect("the add's session write-back");
+        cookie = Some(format!("mshop={id}"));
+    }
+    let id = cookie
+        .expect("the three adds ran")
+        .trim_start_matches("mshop=")
+        .to_string();
+    (sessions, id, db_env)
+}
+
+/// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the checkout page's
+/// empty-cart arm → back to the store. No-DB shape: absent session (no
+/// lines) + no resolved store → the 302 to the bare products screen.
+#[test]
+fn the_checkout_empty_cart_arm_renders_back_to_the_store() {
+    // No-DB arm (the ticket's no-DB pin): no session, no store.
+    let out = spawn_cgi(Some("m=shop&c=checkout"), NO_DB_ENV);
+    wire::assert_redirect(out, "?m=shop&c=products");
+
+    // Live arm (store-scoped back target): the census DB, a fresh
+    // session with an empty bag.
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+    let out = spawn_cgi(Some("m=shop&c=checkout&s=altura"), &db_env);
+    wire::assert_redirect(out, "?m=shop&c=products&s=altura");
+}
+
+/// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the form + the order
+/// preview — the name/email form targeting `a=do_place` (the
+/// `#checkout-region` htmx swap target, the ADR-0008 in-place re-render
+/// on a validation failure), the lines at their current catalog prices,
+/// the minor-unit total (2 × ฿150.00 + 1 × ฿174.00 = ฿474.00).
+#[test]
+fn the_checkout_page_pins_the_form_and_the_order_preview() {
+    let (sessions, id, db_env) = seed_altura_cart("checkout_page");
+    let cookie = format!("mshop={id}");
+    let out = spawn_cgi(
+        Some("m=shop&c=checkout&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env.as_str()),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="altura">"#),
+        "the resolved store's pinned theme: {body}"
+    );
+    // The ticket-10 `hx-post` twin's wire: the form `action` carries the
+    // raw URL, the `hx-post` attribute value is HTML-escaped.
+    let hx_post = "hx-post=\"?m=shop&amp;c=checkout&amp;a=do_place&amp;s=altura\"";
+    assert!(
+        body.contains(r#"id="checkout-region""#)
+            && body.contains(r#"action="?m=shop&c=checkout&a=do_place&s=altura""#)
+            && body.contains(hx_post)
+            && body.contains("hx-target=\"#checkout-region\""),
+        "the form card is the htmx swap target: {body}"
+    );
+    assert!(
+        body.contains(r#"name="name""#) && body.contains(r#"name="email""#),
+        "the customer capture fields: {body}"
+    );
+    assert!(
+        body.contains("Table Lamp") && body.contains("Linen Throw Pillow"),
+        "the preview's lines: {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="cart-total">฿474.00</span>"#),
+        "the minor-unit total at the current catalog prices: {body}"
+    );
+}
+
+/// Ticket 11 spawn pin (spec §3.1 `do_place` → spec §8 "checkout
+/// place"): the classic form POST places the order in one transaction —
+/// the rows land in all three tables with the correct amounts + spec
+/// §9.12 statuses, the cart clears, and the response is the 302 to
+/// `c=order&num=…` (the followed page renders in the order's store).
+#[test]
+fn do_place_places_the_order_wires_all_three_tables_and_clears_the_cart() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let (sessions, id, _seed_db_env) = seed_altura_cart("do_place");
+    let cookie = format!("mshop={id}");
+    // The census read pre-state (the seeded orders; the placement
+    // appends exactly one — the post-count is asserted below, keeping
+    // the pin re-runnable on the working `test-myshop` schema).
+    let pre_orders = db
+        .single("select count(*) from orders")
+        .unwrap()
+        .and_then(|v| v.parse::<i64>().ok())
+        .expect("the pre-state order count");
+    assert!(pre_orders >= 5, "the census seeds its five orders");
+
+    // The placement: the name/email in the POST body, the routing in
+    // the query (Apache's classic form POST wire).
+    let out = spawn_cgi_post(
+        "m=shop&c=checkout&a=do_place&s=altura",
+        "name=Test%20Shopper&email=tester%40example.com",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let location = headers
+        .lines()
+        .find_map(|l| l.strip_prefix("Location: "))
+        .expect("the 302 Location: {headers}");
+    // The fresh order number's shape (research 01(b)): ST- + 12 hex.
+    let number = location
+        .strip_prefix("?m=shop&c=order&num=")
+        .and_then(|rest| rest.strip_suffix("&s=altura"))
+        .unwrap_or_else(|| panic!("the c=order&num location: {location}"));
+    assert!(
+        number.starts_with("ST-") && number.len() == 15,
+        "the order-number shape: {number}"
+    );
+    assert!(
+        number[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+        "the 12-char uppercase-hex tail: {number}"
+    );
+    // The session write-back rides the 302 (the cleared cart + the
+    // guest-session id).
+    assert!(
+        headers.contains(&format!("Set-Cookie: {cookie}; Path=/; HttpOnly")),
+        "the cleared-cart Set-Cookie: {headers}"
+    );
+
+    // `orders`: the fresh row — spec §9.12 statuses, the store currency,
+    // the customer capture, the minor-unit amounts; the placement
+    // appended exactly one order.
+    let placed = Order::find_by_number(&mut db, number, &HashSet::new())
+        .expect("the placed order reads back")
+        .unwrap_or_else(|| panic!("the placed order row is missing"));
+    let post_orders = db
+        .single("select count(*) from orders")
+        .unwrap()
+        .and_then(|v| v.parse::<i64>().ok())
+        .expect("the post-state order count");
+    assert_eq!(
+        post_orders,
+        pre_orders + 1,
+        "the placement appended exactly one order"
+    );
+    assert_eq!(placed.status, "pending");
+    assert_eq!(placed.payment_status, "unpaid");
+    assert_eq!(placed.delivery_status, "pending");
+    assert_eq!(placed.currency, "THB", "the store's currency");
+    assert_eq!(placed.customer_name, "Test Shopper");
+    assert_eq!(placed.customer_email, "tester@example.com");
+    assert_eq!(placed.subtotal_minor, 47_400, "2 × 15000 + 1 × 17400");
+    assert_eq!(
+        placed.total_minor, 47_400,
+        "no shipping/tax: total = subtotal"
+    );
+    assert!(placed.id > 5, "the fresh auto-increment id");
+
+    // `order_items`: the denormalized snapshot — the current-catalog
+    // major→minor prices, the catalog `billing_type`, the line totals.
+    let items = order_item_table()
+        .find_by(
+            &mut db,
+            ORDER_ID,
+            placed.id,
+            None,
+            Some("id"),
+            &HashSet::new(),
+        )
+        .expect("the placed items read back");
+    assert_eq!(
+        items,
+        vec![
+            OrderItem {
+                id: items[0].id,
+                order_id: placed.id,
+                product_id: 1,
+                product_name: "Table Lamp".into(),
+                billing_type: "one-time".into(),
+                quantity: 2,
+                unit_price_minor: 15_000,
+                line_total_minor: 30_000,
+                delivery_file_key: String::new(),
+                created_at: items[0].created_at,
+            },
+            OrderItem {
+                id: items[1].id,
+                order_id: placed.id,
+                product_id: 3,
+                product_name: "Linen Throw Pillow".into(),
+                billing_type: "one-time".into(),
+                quantity: 1,
+                unit_price_minor: 17_400,
+                line_total_minor: 17_400,
+                delivery_file_key: String::new(),
+                created_at: items[1].created_at,
+            },
+        ],
+        "the item snapshot rows"
+    );
+
+    // `checkout_sessions`: one row per order — the manual provider,
+    // the census-shaped token hash (the order number's `sha256_hex`),
+    // the source's one-hour expiry.
+    let sessions_rows = db
+        .named_query(
+            &format!(
+                "select * from checkout_sessions where order_id = {}",
+                placed.id
+            ),
+            0,
+        )
+        .expect("the placed session reads back");
+    assert_eq!(sessions_rows.len(), 1, "one checkout session per order");
+    let row = &sessions_rows[0];
+    assert_eq!(row.get_string("provider").unwrap(), "manual");
+    assert_eq!(row.get_string("status").unwrap(), "created");
+    assert_eq!(
+        row.get_string("public_token_hash").unwrap(),
+        sha256_hex(format!("myshop:token:{number}").as_bytes()),
+        "the census-shaped token hash"
+    );
+    assert_eq!(row.get_int("order_id").unwrap(), placed.id);
+    let created = row.get_datetime("created_at").expect("created_at");
+    let expires = row.get_datetime("expires_at").expect("expires_at");
+    assert_eq!(
+        expires - created,
+        chrono::Duration::hours(1),
+        "the 1 h expiry"
+    );
+
+    // The cart cleared: the bag key stays, the value is `""`.
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"""#),
+        "the cleared cart bag value: {file}"
+    );
+
+    // The followed order page: the confirmation/lookup renders in the
+    // order's own store (the altura theme), with the number, the
+    // payment-pending banner, the customer capture, the itemized lines,
+    // and the total. The `Location` value carries the CGI `?` prefix
+    // that a real client drops before feeding the URL back as
+    // `QUERY_STRING` — spawn it stripped.
+    let location_query = location.strip_prefix('?').unwrap_or(location);
+    let out = spawn_cgi(
+        Some(location_query),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="altura">"#),
+        "the order's store theme: {body}"
+    );
+    assert!(
+        body.contains(&format!("<h1>Order {number}</h1>")),
+        "the order number: {body}"
+    );
+    assert!(
+        body.contains("Payment pending"),
+        "the unpaid order's banner: {body}"
+    );
+    assert!(
+        body.contains("Test Shopper") && body.contains("tester@example.com"),
+        "the customer capture: {body}"
+    );
+    assert!(
+        body.contains("Table Lamp") && body.contains("Linen Throw Pillow"),
+        "the itemized lines: {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="cart-total">฿474.00</span>"#),
+        "the order total: {body}"
+    );
+}
+
+/// Ticket 11 spawn pin (spec §3.1 "validation: non-empty, email shape;
+/// errors via flash"): `do_place` with an empty name + a shape-failing
+/// email flashes both errors, keeps the cart, creates no order — the
+/// classic 302 back to `c=checkout` + the `Set-Cookie` (the followed
+/// page shows the flash in the hook, the form pristine), and the htmx
+/// arm answers the `#checkout-region` fragment alone (the error in the
+/// region, the values re-prefilled).
+#[test]
+fn do_place_validation_failures_flash_and_keep_the_cart() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let (sessions, id, _db_env2) = seed_altura_cart("do_place_validation");
+    let cookie = format!("mshop={id}");
+    let pre_orders = db
+        .single("select count(*) from orders")
+        .unwrap()
+        .and_then(|v| v.parse::<i64>().ok())
+        .expect("the pre-state order count");
+
+    // The classic failure: empty name + a shape-failing email.
+    let out = spawn_cgi_post(
+        "m=shop&c=checkout&a=do_place&s=altura",
+        "name=&email=not-an-email",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=shop&c=checkout&s=altura"),
+        "the classic failure bounces back to the checkout: {headers}"
+    );
+    assert!(
+        headers.contains(&format!("Set-Cookie: {cookie}; Path=/; HttpOnly")),
+        "the flash write-back rides the Set-Cookie: {headers}"
+    );
+    assert_eq!(
+        db.single("select count(*) from orders")
+            .unwrap()
+            .and_then(|v| v.parse::<i64>().ok()),
+        Some(pre_orders),
+        "the validation failure creates no order"
+    );
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"1:2,3:1""#),
+        "the cart stands: {file}"
+    );
+
+    // The followed page: a fresh GET of the checkout — the flash in the
+    // hook, the form pristine (the POSTed values are not carried over
+    // the classic 302; the re-prefill is the htmx fragment's seam).
+    let out = spawn_cgi(
+        Some("m=shop&c=checkout&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(
+            r#"<div class="flash-message">Please enter your name. Please enter a valid email address.</div>"#
+        ),
+        "both errors flash in the hook: {body}"
+    );
+    assert!(
+        body.contains(r#"name="email" type="email" value="""#),
+        "the fresh page's form is pristine: {body}"
+    );
+
+    // The htmx arm: the fragment alone, the error in the region, the
+    // POSTed email re-prefilled, no navigation header, the same
+    // Set-Cookie write-back.
+    let out = spawn_cgi_post(
+        "m=shop&c=checkout&a=do_place&s=altura",
+        "name=&email=not-an-email",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the in-place swap carries no navigation: {headers}"
+    );
+    assert!(
+        body.starts_with(r#"<div id="checkout-region">"#),
+        "the fragment is the checkout region alone: {body}"
+    );
+    assert!(
+        !body.contains("<!DOCTYPE") && !body.contains("site-header"),
+        "no document chrome in the fragment: {body}"
+    );
+    assert!(
+        body.contains(r#"class="flash-message error""#)
+            && body.contains("Please enter your name.")
+            && body.contains("Please enter a valid email address."),
+        "the errors flash in the region: {body}"
+    );
+    assert!(
+        body.contains(r#"name="email" type="email" value="not-an-email""#),
+        "the email re-prefills in the swapped fragment: {body}"
+    );
+}
+
+/// Ticket 11 spawn pin (spec §3.1 `c=order` + `num` → spec §8 "order"):
+/// the lookup authenticates by the unguessable `ST-` number alone — the
+/// seeded unpaid `altura` order renders on **any** store's storefront
+/// (the `s=` param is inert), in the order's own store's theme, with
+/// the banner + the customer + the lines + the total; the seeded paid
+/// `hedgerow` order stands without the banner; an unknown `num` (and an
+/// absent one) is the friendly 404.
+#[test]
+fn the_order_lookup_pins_the_st_key_alone_the_order_store_context_and_the_404() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    // The unpaid census order (altura: Nara S., 2 × ฿174.00 + 1 ×
+    // ฿258.00 = ฿606.00) on the default storefront…
+    let out = spawn_cgi(Some("m=shop&c=order&num=ST-9F3A7C21B4E8"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="altura">"#),
+        "the order's own store theme (no s=): {body}"
+    );
+    assert!(
+        body.contains("<h1>Order ST-9F3A7C21B4E8</h1>") && body.contains("Payment pending"),
+        "the number + the unpaid banner: {body}"
+    );
+    assert!(
+        body.contains("Nara S.") && body.contains("nara@example.com"),
+        "the customer capture: {body}"
+    );
+    assert!(
+        body.contains("Linen Throw Pillow") && body.contains("Scented Candle"),
+        "the itemized lines (the census order's catalog snapshots): {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="cart-total">฿606.00</span>"#),
+        "the census order's total: {body}"
+    );
+    // …and on another store's storefront (the `s=` param is inert — the
+    // lookup is the ST- key alone).
+    let out = spawn_cgi(
+        Some("m=shop&c=order&num=ST-9F3A7C21B4E8&s=sundial"),
+        &db_env,
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"data-theme="altura""#) && body.contains("Nara S."),
+        "the s= param doesn't scope the lookup: {body}"
+    );
+    // The paid census order (hedgerow, USD: 2 × $59.54 + 1 × $22.47 =
+    // $141.55) stands without the banner, in the hedgerow theme.
+    let out = spawn_cgi(Some("m=shop&c=order&num=ST-8D2B5C60F417"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"data-theme="hedgerow""#) && !body.contains("Payment pending"),
+        "the paid order: no banner, the order's store: {body}"
+    );
+    assert!(
+        body.contains("Tom B.") && body.contains(r#"<span class="cart-total">$141.55</span>"#),
+        "the paid order's customer + total: {body}"
+    );
+    // The unknown / absent `num` arms: the friendly 404.
+    for query in ["m=shop&c=order&num=ST-FFFFFFFFFFFF", "m=shop&c=order"] {
+        let out = spawn_cgi(Some(query), &db_env);
+        let (headers, body) = wire::split_out(out);
+        assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
+        assert!(
+            body.contains("Order not found.")
+                && body.contains(r#"href="?m=shop&c=products&s=altura""#),
+            "the friendly 404 + the store-scoped continue-shopping link: {body}"
+        );
+    }
 }
 
 /// Ticket 10 spawn pin (spec §3.1 "unknown product → flash, no line
