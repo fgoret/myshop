@@ -3,7 +3,9 @@
 //! domain types (myshop-port ticket 06):
 //! `stores`, `products`, `store_products`, `storefront_media`, `orders`,
 //! `order_items`, `checkout_sessions`, `theme_settings` — plus the major↔minor
-//! price conversion ([`price`]) and the module's
+//! price conversion ([`price`]), the deterministic demo product-image
+//! generator the media bytes re-derive from ([`product_image`]; the
+//! `mock::image` ticket-07 path re-exports it), and the module's
 //! [`shop_database::ShopDatabase`] registry (the `ShopDatabase` analog of
 //! spider7's `BankDatabase`: the registered schema names + the owned model
 //! tables) that the app's shop/office modules and the mock's
@@ -18,6 +20,7 @@ pub mod order;
 pub mod order_item;
 pub mod price;
 pub mod product;
+pub mod product_image;
 pub mod shop_database;
 pub mod store;
 pub mod store_product;
