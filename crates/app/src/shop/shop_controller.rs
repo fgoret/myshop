@@ -33,6 +33,20 @@
 //!   resolved store (unknown → flash, no line created); qty bounds
 //!   1–99 (research 01(a)); lines are store-scoped in the session bag
 //!   (`shop::cart`).
+//! - `c=checkout`: the checkout form (name + email, the order preview's
+//!   lines + total); empty cart → back to the store (302 to
+//!   `c=products`).
+//! - `c=checkout` + `a=do_place`: the validated placement (spec §3.1,
+//!   research 01(b)): the current-catalog major→minor re-derivation +
+//!   the `ST-` order number + the `orders` / `order_items` /
+//!   `checkout_sessions` transaction (`shop::checkout`), the cart
+//!   cleared, the 302 to `c=order` + `num`; a validation / placement
+//!   failure flashes + re-renders the form card (htmx-aware,
+//!   ADR-0008).
+//! - `c=order` + `num`: the order confirmation / lookup (research
+//!   01(f)) — authenticated by the unguessable `ST-` number alone
+//!   (no store scoping), the page's store context is the order's own
+//!   store; unknown `num` → the friendly 404.
 //! - any other `c`: a 404 full page on the storefront shell.
 //!
 //! Provenance: the store dimension is the shared
@@ -44,8 +58,11 @@
 
 use std::collections::HashSet;
 
+use chrono::Utc;
 use common::database::connection::Database;
 use common::framework::language::Language;
+use core::models::shop::order::Order;
+use core::models::shop::order_item::{order_item_table, ORDER_ID};
 use core::models::shop::product_image::product_image_bytes;
 use core::models::shop::store::Store;
 use core::models::shop::storefront_media::StorefrontMedia;
@@ -57,6 +74,7 @@ use crate::framework::response::AppResponse;
 use crate::framework::store_context;
 use crate::shop::cart::{self, CartLine, ResolvedLine};
 use crate::shop::catalog::{self, Listing};
+use crate::shop::checkout;
 use crate::shop::views;
 
 /// The shop controller — dispatches `m=shop` requests on the `c`
@@ -75,6 +93,8 @@ impl ShopController {
             Some("product") => product_page(ctx),
             Some("media") => media_route(ctx),
             Some("cart") => cart(ctx),
+            Some("checkout") => checkout(ctx),
+            Some("order") => order_page(ctx),
             Some(other) => unknown_controller(ctx, other),
         }
     }
@@ -171,6 +191,19 @@ impl<'a> ShopEnv<'a> {
                 .flatten(),
             _ => None,
         }
+    }
+
+    /// Re-point the resolved-store context at another store (the
+    /// `c=order` screen: the page's store context is the order's own
+    /// store — research 01(f)) + re-resolve its pinned theme.
+    fn use_store(&mut self, store: Store) {
+        let theme = self
+            .db
+            .as_mut()
+            .map(|d| store_context::theme_key(d, &store))
+            .unwrap_or_else(|| store_context::DEFAULT_THEME.to_string());
+        self.store = Some(store);
+        self.theme = theme;
     }
 
     /// The bag's lines resolved against the store catalog (the `c=cart`
@@ -417,6 +450,220 @@ fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
     }
 }
 
+/// `c=checkout` (spec §3.1, ticket 11): the absent-`a` / unknown-`a`
+/// arm is the checkout page; `a=do_place` is the order placement.
+fn checkout(ctx: ShopEnv) -> AppResponse {
+    match ctx.req.action.as_deref() {
+        Some("do_place") => place_order_action(ctx),
+        _ => checkout_page(ctx),
+    }
+}
+
+/// The checkout page (spec §3.1): the name/email form (the
+/// `#checkout-region` htmx swap target — ticket 11's `do_place`
+/// validation failure) + the order preview (the bag's lines at their
+/// current catalog prices, the minor-unit total). **Empty cart → back
+/// to the store** (the products screen, store-scoped; the no-DB /
+/// no-store degrade takes the same arm — there is no bag without a
+/// resolved store).
+fn checkout_page(mut ctx: ShopEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let lines = ctx
+        .store
+        .as_ref()
+        .map(|s| cart::load_lines(ctx.req, &s.store_slug))
+        .unwrap_or_default();
+    if lines.is_empty() {
+        eprintln!("myshop: shop: checkout with the empty cart → the products screen");
+        return AppResponse::redirect(views::products_href(ctx.store.as_ref()), None);
+    }
+    let resolved = ctx.resolve_cart(&lines);
+    AppResponse::html(ctx.render(
+        t(lang, "Checkout", "ชำระเงิน"),
+        views::checkout(lang, ctx.store.as_ref(), "", "", &resolved),
+    ))
+}
+
+/// `c=checkout` + `a=do_place` (spec §3.1, ticket 11, research
+/// 01(b)): the validated placement of the resolved store's cart.
+///
+/// **Validation** (the form's name + email — no auth / no payment,
+/// spec §3.3): name non-empty; email non-empty + the shape check
+/// ([`checkout::valid_email_shape`]). A failure keeps the cart, lands
+/// the error in the framework flash, and re-renders the form card —
+/// htmx-aware (ADR-0008): the `#checkout-region` fragment (the one-shot
+/// error flash in the region + the re-prefilled values) on the htmx
+/// wire, the classic 302 back to `c=checkout` (the flash rides the
+/// full-page hook) otherwise; both carry the `Set-Cookie` write-back
+/// (the flash save).
+///
+/// **Placement**: one transaction across `orders` + `order_items` +
+/// `checkout_sessions` ([`checkout::place_order`] — the current-catalog
+/// major→minor re-derivation, the fresh `ST-` number, spec §9.12's
+/// statuses, the `'manual'` checkout session), then the cart is
+/// cleared (the bag key rewritten to `""` — ticket 10's clear seam)
+/// and the response is the 302 to `c=order` + `num` with the `Set-
+/// Cookie` write-back. A placement failure (the amounts out of the
+/// i32 pipeline / the transaction error) flashes + re-renders like a
+/// validation failure — the cart stands.
+fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let slug = ctx
+        .store
+        .as_ref()
+        .map(|s| s.store_slug.clone())
+        .unwrap_or_default();
+    let lines = if ctx.store.is_some() {
+        cart::load_lines(ctx.req, &slug)
+    } else {
+        Vec::new()
+    };
+    if lines.is_empty() {
+        eprintln!("myshop: shop: do_place with the empty cart → the products screen");
+        return AppResponse::redirect(views::products_href(ctx.store.as_ref()), None);
+    }
+    let resolved = ctx.resolve_cart(&lines);
+    let name = ctx
+        .req
+        .params
+        .get("name")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let email = ctx
+        .req
+        .params
+        .get("email")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+
+    let mut errors: Vec<&str> = Vec::new();
+    if name.is_empty() {
+        errors.push(t(lang, "Please enter your name.", "กรุณากรอกชื่อของคุณ"));
+    }
+    if email.is_empty() {
+        errors.push(t(
+            lang,
+            "Please enter your email address.",
+            "กรุณากรอกอีเมลของคุณ",
+        ));
+    } else if !checkout::valid_email_shape(&email) {
+        errors.push(t(
+            lang,
+            "Please enter a valid email address.",
+            "กรุณากรอกอีเมลที่ถูกต้อง",
+        ));
+    }
+
+    if errors.is_empty() {
+        if let (Some(db), Some(store)) = (&mut ctx.db, ctx.store.as_ref()) {
+            match checkout::place_order(
+                db,
+                store,
+                &resolved,
+                &name,
+                &email,
+                Utc::now().naive_local(),
+            ) {
+                Ok(number) => {
+                    let session_id = cart::save_cart(ctx.req, &slug, &[], None);
+                    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+                    return AppResponse::redirect(
+                        views::order_href(&number, ctx.store.as_ref()),
+                        Some(cookie),
+                    );
+                }
+                Err(checkout::PlaceError::AmountTooLarge) => {
+                    eprintln!("myshop: shop: the cart's amounts are out of the i32 pipeline");
+                }
+                Err(checkout::PlaceError::Db(e)) => {
+                    eprintln!("myshop: shop: the order placement rolled back: {}", e.msg);
+                }
+            }
+        }
+    }
+    // The failure arm: the flash + the form card re-render,
+    // htmx-aware (the fragment carries the one-shot error + the
+    // re-prefilled values; the classic 302's flash rides the full-page
+    // hook). The cart stands — the save rewrites it unchanged.
+    let msg: String = if errors.is_empty() {
+        t(
+            lang,
+            "Your order could not be placed. Please try again.",
+            "ไม่สามารถสร้างคำสั่งซื้อได้ กรุณาลองใหม่อีกครั้ง",
+        )
+        .to_string()
+    } else {
+        errors.join(" ")
+    };
+    let session_id = cart::save_cart(ctx.req, &slug, &lines, Some(&msg));
+    let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
+    if ctx.req.hx_request {
+        let body = views::checkout_region(lang, ctx.store.as_ref(), Some(&msg), &name, &email)
+            .into_string();
+        AppResponse::html_hx(body, Some(cookie), None)
+    } else {
+        AppResponse::redirect(views::checkout_href(ctx.store.as_ref()), Some(cookie))
+    }
+}
+
+/// `c=order` + `num` (spec §3.1, ticket 11, research 01(f)): the order
+/// confirmation / lookup. **The lookup authenticates by the unguessable
+/// `ST-` order number alone** (no store scoping — the `s=` param is
+/// inert on this screen), so a shared order link resolves on any
+/// store's storefront; **the page's store context is the order's own
+/// store** (the controller re-resolves the store + the pinned theme
+/// off the order's `store_id`). Unknown / absent `num` → the friendly
+/// 404 ("Order not found.", no order leakage).
+fn order_page(mut ctx: ShopEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let num = ctx
+        .req
+        .params
+        .get("num")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
+    let order = if num.is_empty() {
+        None
+    } else {
+        ctx.db.as_mut().and_then(|db| {
+            Order::find_by_number(db, &num, &HashSet::new())
+                .ok()
+                .flatten()
+        })
+    };
+    let Some(order) = order else {
+        eprintln!("myshop: shop: order '{num}' not found");
+        return AppResponse::html_status(
+            404,
+            ctx.render(
+                t(lang, "Not found", "ไม่พบ"),
+                views::order_missing(lang, ctx.store.as_ref()),
+            ),
+        );
+    };
+    // The order's own store becomes the page context (the theme + the
+    // header label + the store-scoped links all follow it).
+    if let Some(db) = &mut ctx.db {
+        if let Ok(Some(store)) = Store::find(db, order.store_id, &HashSet::new()) {
+            ctx.use_store(store);
+        }
+    }
+    let items = ctx
+        .db
+        .as_mut()
+        .map(|db| {
+            order_item_table()
+                .find_by(db, ORDER_ID, order.id, None, Some("id"), &HashSet::new())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    AppResponse::html(ctx.render(
+        &order.order_number,
+        views::order(lang, ctx.store.as_ref(), &order, &items),
+    ))
+}
+
 /// An unknown `c` under the shop controller: a 404 full page on the
 /// storefront shell (the store dimension still resolves — the 404 reads
 /// in the store's theme).
@@ -499,6 +746,34 @@ mod tests {
             status_of(&ShopController::dispatch(&spawn("m=shop&c=media&id=abc"))),
             404,
             "media: malformed id"
+        );
+        // The ticket-11 arms on the no-DB degrade: the checkout page's
+        // empty-cart arm is the 302 back to the store (no store → the
+        // bare products screen), and `c=order` is the 404 (no rows
+        // resolve without the DB).
+        assert_eq!(
+            status_of(&ShopController::dispatch(&spawn("m=shop&c=checkout"))),
+            302,
+            "checkout: empty cart → the products screen"
+        );
+        assert_eq!(
+            status_of(&ShopController::dispatch(&spawn(
+                "m=shop&c=checkout&a=do_place"
+            ))),
+            302,
+            "do_place: empty cart → the products screen"
+        );
+        assert_eq!(
+            status_of(&ShopController::dispatch(&spawn(
+                "m=shop&c=order&num=ST-0123456789AB"
+            ))),
+            404,
+            "order: no rows without the DB"
+        );
+        assert_eq!(
+            status_of(&ShopController::dispatch(&spawn("m=shop&c=order"))),
+            404,
+            "order: absent num → the 404"
         );
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn("m=shop&c=nosuch"))),

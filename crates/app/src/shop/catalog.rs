@@ -44,6 +44,10 @@ pub struct Listing {
     pub description: String,
     /// The price in major units, `None` when the source column is NULL.
     pub price: Option<Decimal>,
+    /// The billing type at the catalog row (the `order_items.billing_type`
+    /// snapshot source at placement — ticket 11; `None` when the source
+    /// column is NULL).
+    pub billing: Option<String>,
     /// The raw `products.image` value (`storefront-media:<id>` or NULL).
     pub image: Option<String>,
     /// The resolved media row id, `None` when the reference is absent or
@@ -96,7 +100,7 @@ pub fn like_pattern(q: &str) -> String {
 pub fn listings_sql(store_id: i32, q: Option<&str>, product_id: Option<i32>) -> String {
     let mut sql = format!(
         "select p.id, coalesce(p.name, ''), p.description, p.price, p.image, \
-         m.id, m.width, m.height, sp.sort_order \
+         p.billing, m.id, m.width, m.height, sp.sort_order \
          from store_products sp \
          join products p on p.id = sp.product_id \
          left join storefront_media m \
@@ -164,11 +168,12 @@ fn fetch(
             name: r.get_string(2, ""),
             description: r.get_string(3, ""),
             price: r.opt_decimal(4),
+            billing: r.opt_string(6).map(str::to_string),
             image: r.opt_string(5).map(str::to_string),
-            media_id: r.opt_int(6),
-            media_width: r.opt_int(7),
-            media_height: r.opt_int(8),
-            sort_order: r.get_int(9, 0),
+            media_id: r.opt_int(7),
+            media_width: r.opt_int(8),
+            media_height: r.opt_int(9),
+            sort_order: r.get_int(10, 0),
         })
         .collect())
 }
@@ -185,7 +190,7 @@ mod tests {
         assert_eq!(
             listings_sql(1, None, None),
             "select p.id, coalesce(p.name, ''), p.description, p.price, p.image, \
-             m.id, m.width, m.height, sp.sort_order \
+             p.billing, m.id, m.width, m.height, sp.sort_order \
              from store_products sp \
              join products p on p.id = sp.product_id \
              left join storefront_media m \
@@ -201,7 +206,7 @@ mod tests {
         assert_eq!(
             listings_sql(1, None, Some(7)),
             "select p.id, coalesce(p.name, ''), p.description, p.price, p.image, \
-             m.id, m.width, m.height, sp.sort_order \
+             p.billing, m.id, m.width, m.height, sp.sort_order \
              from store_products sp \
              join products p on p.id = sp.product_id \
              left join storefront_media m \
@@ -217,7 +222,7 @@ mod tests {
         assert_eq!(
             listings_sql(2, Some("roasts"), None),
             "select p.id, coalesce(p.name, ''), p.description, p.price, p.image, \
-             m.id, m.width, m.height, sp.sort_order \
+             p.billing, m.id, m.width, m.height, sp.sort_order \
              from store_products sp \
              join products p on p.id = sp.product_id \
              left join storefront_media m \

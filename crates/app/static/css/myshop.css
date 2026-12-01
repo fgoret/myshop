@@ -471,6 +471,26 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .cart-actions{ margin-top:1rem; }
 .cart-actions .btn-primary{ width:auto; }
 
+/* The checkout + order screens (ticket 11, spec §3.1): the `#checkout-
+   region` is the ADR-0008 htmx swap target for the `do_place`
+   validation failure (the form card alone); the order preview and the
+   order detail reuse the cart table / total skin. Design tokens only. */
+.shop-checkout{ max-width:44rem; }
+.shop-checkout .card, .shop-order .card{ padding:1.25rem; }
+.shop-checkout-form .field{ margin-bottom:.75rem; }
+.shop-order{ max-width:44rem; }
+.shop-order-detail h1{ margin:0 0 .75rem; font-size:1.25rem; }
+.shop-order-banner{ margin:0 0 1rem; }
+.shop-order-meta{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:.75rem; margin:0 0 1rem; }
+@media (max-width:48rem){ .shop-order-meta{ grid-template-columns:1fr; } }
+.shop-order-meta .field{ display:flex; flex-direction:column; gap:.15rem; }
+.shop-order-meta .lbl{ font-size:.66rem; font-weight:700; text-transform:uppercase;
+  letter-spacing:.04em; color:var(--text-muted); }
+.shop-order-meta .field>span:not(.lbl){ font-size:.875rem; color:var(--text-primary); }
+.shop-order-actions{ margin-top:1rem; }
+.shop-order-actions .btn-ghost{ width:auto; display:inline-flex; }
+
 /* The ADR-0010 list-table region (ticket 05's `dynamic_table.rs`
    `myshop-table*` contract — spider7's `bank-table*` family
    re-prefixed): the sticky header is pure CSS; the scroll region owns

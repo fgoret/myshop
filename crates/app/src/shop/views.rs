@@ -13,11 +13,21 @@
 //! renders the region inside `.shop-cart`, the `do_add` / `do_remove`
 //! htmx responses return the region alone.
 //!
+//! The ticket-11 checkout fragments (`checkout` / `checkout_region`)
+//! carry the `#checkout-region` htmx swap target the same way: the full
+//! page renders the form card inside `.shop-checkout`, the `do_place`
+//! validation-failure htmx response returns the region alone (the
+//! one-shot flash in the region + the form's re-prefilled values). The
+//! order-lookup screen (`order` / `order_missing`) reuses the cart
+//! table / total skin for its itemized lines.
+//!
 //! **Store scoping on the wire**: every inter-page link carries the
 //! resolved store's `&s=<slug>` (spec §3.1), so navigation on a
 //! non-default store never falls back to the default store.
 
 use common::framework::language::Language;
+use core::models::shop::order::Order;
+use core::models::shop::order_item::OrderItem;
 use core::models::shop::price::minor_to_major;
 use core::models::shop::store::Store;
 use maud::html;
@@ -80,6 +90,15 @@ pub(crate) fn cart_href(store: Option<&Store>) -> String {
 /// store-scoped cart's next step.
 pub(crate) fn checkout_href(store: Option<&Store>) -> String {
     format!("?m=shop&c=checkout{}", s_param(slug_of(store)))
+}
+
+/// The order confirmation / lookup target (spec §3.1's `c=order` +
+/// `num`, ticket 11): the store-scoped order number. The lookup itself
+/// ignores `s=` (authenticated by the unguessable `ST-` key alone —
+/// research 01(f)); the `s=` is the page's default-store context before
+/// the order's own store re-resolves it.
+pub(crate) fn order_href(number: &str, store: Option<&Store>) -> String {
+    format!("?m=shop&c=order&num={number}{}", s_param(slug_of(store)))
 }
 
 /// The cart mutation's action URL (the ticket-10 `a=` convention, the
@@ -465,6 +484,224 @@ fn line_total(r: &ResolvedLine, currency: &str) -> String {
         Some(minor) => fmt_price(Some(minor_to_major(minor)), currency),
         None => "–".into(),
     }
+}
+
+/// `c=checkout` (spec §3.1, ticket 11): the page skin around the
+/// `#checkout-region` (the form card — the htmx swap target for the
+/// `do_place` validation failure) + the read-only order preview (the
+/// bag's lines at their current catalog prices, the minor-unit total).
+/// The full-page flash rides the framework hook outside the region.
+pub fn checkout(
+    lang: Language,
+    store: Option<&Store>,
+    name: &str,
+    email: &str,
+    resolved: &[ResolvedLine],
+) -> Pre {
+    html! {
+        div class="shop-checkout" {
+            (checkout_region(lang, store, None, name, email))
+            (checkout_lines(lang, store, resolved))
+        }
+    }
+}
+
+/// The `#checkout-region` fragment: the name/email form card targeting
+/// `c=checkout` + `a=do_place` (classic POST + the htmx in-place swap,
+/// the ticket-10 stepper's wire pattern; the values re-prefill after a
+/// validation failure), the one-shot error flash inside the region when
+/// the `do_place` htmx arm answers.
+pub fn checkout_region(
+    lang: Language,
+    store: Option<&Store>,
+    flash: Option<&str>,
+    name: &str,
+    email: &str,
+) -> Pre {
+    let url = format!("?m=shop&c=checkout&a=do_place{}", s_param(slug_of(store)));
+    html! {
+        div id="checkout-region" {
+            @if let Some(f) = flash {
+                div class="flash-message error" { (f.to_string()) }
+            }
+            div class="card shop-checkout-form" {
+                h2 { (t(lang, "Checkout", "ชำระเงิน")) }
+                form method="post" action=(maud::PreEscaped(url.clone()))
+                    hx-post=(url) hx-target="#checkout-region" hx-swap="outerHTML" {
+                    div class="field" {
+                        label class="lbl" for="checkout-name" {
+                            (t(lang, "Name", "ชื่อ"))
+                        }
+                        input id="checkout-name" class="field" name="name" type="text"
+                               value=(name.to_string()) {}
+                    }
+                    div class="field" {
+                        label class="lbl" for="checkout-email" {
+                            (t(lang, "Email", "อีเมล"))
+                        }
+                        input id="checkout-email" class="field" name="email" type="email"
+                               value=(email.to_string()) {}
+                    }
+                    div class="cart-actions" {
+                        button class="btn-primary" type="submit" {
+                            (t(lang, "Place order", "สั่งซื้อ"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The checkout page's order preview: the bag's lines at their current
+/// catalog prices (the unavailable shape's row stays — zero price), the
+/// minor-unit total. The read-only twin of the cart's region (the cart
+/// table / total skin reused).
+fn checkout_lines(lang: Language, store: Option<&Store>, resolved: &[ResolvedLine]) -> Pre {
+    let currency = currency_of(store);
+    html! {
+        div class="card shop-checkout-lines" {
+            h2 { (t(lang, "Your order", "คำสั่งซื้อของคุณ")) }
+            table class="cart-table" {
+                thead {
+                    tr {
+                        th { (t(lang, "Product", "สินค้า")) }
+                        th class="num" { (t(lang, "Quantity", "จำนวน")) }
+                        th class="num" { (t(lang, "Total", "ยอดรวม")) }
+                    }
+                }
+                tbody {
+                    @for r in resolved {
+                        tr class="cart-line" {
+                            td {
+                                @match &r.listing {
+                                    Some(l) => {
+                                        (l.name.clone())
+                                    }
+                                    None => {
+                                        span class="cart-line-unavailable" {
+                                            (t(lang, "No longer available", "ไม่พร้อมจำหน่ายแล้ว"))
+                                        }
+                                    }
+                                }
+                            }
+                            td class="num" {
+                                (r.line.qty.to_string())
+                            }
+                            td class="num" {
+                                (line_total(r, currency))
+                            }
+                        }
+                    }
+                }
+            }
+            div class="cart-totals" {
+                span { (t(lang, "Total", "ยอดรวม")) }
+                span class="cart-total" {
+                    (fmt_price(
+                        Some(minor_to_major(crate::shop::cart::subtotal_minor(resolved))),
+                        currency,
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// `c=order` + `num` (spec §3.1, ticket 11): the order confirmation /
+/// lookup — the order number, the *payment pending* banner (the fresh /
+/// unpaid order; the paid census orders stand without it), the customer
+/// capture, the itemized lines, the total. The screen renders in the
+/// **order's own store's** theme + context (the controller re-resolves
+/// the store off the order's `store_id` — the `s=` param is inert on
+/// this screen, research 01(f)).
+pub fn order(lang: Language, store: Option<&Store>, o: &Order, items: &[OrderItem]) -> Pre {
+    let currency = o.currency.as_str();
+    html! {
+        div class="shop-order" {
+            div class="card shop-order-detail" {
+                h1 { (format!("Order {}", o.order_number)) }
+                @if o.payment_status == "unpaid" {
+                    div class="flash-message shop-order-banner" {
+                        i class="fa-solid fa-clock" {};
+                        (t(
+                            lang,
+                            "Payment pending — your order has been received; it will be confirmed once payment is complete.",
+                            "รอการชำระเงิน — ร้านได้รับคำสั่งซื้อของคุณแล้ว จะได้รับการยืนยันเมื่อชำระเงินเสร็จสมบูรณ์",
+                        ))
+                    }
+                }
+                div class="shop-order-meta" {
+                    div class="field" {
+                        span class="lbl" { (t(lang, "Name", "ชื่อ")) }
+                        (o.customer_name.clone())
+                    }
+                    div class="field" {
+                        span class="lbl" { (t(lang, "Email", "อีเมล")) }
+                        (o.customer_email.clone())
+                    }
+                    div class="field" {
+                        span class="lbl" { (t(lang, "Placed", "สั่งซื้อเมื่อ")) }
+                        (o.created_at.format("%Y-%m-%d %H:%M").to_string())
+                    }
+                }
+                table class="cart-table" {
+                    thead {
+                        tr {
+                            th { (t(lang, "Product", "สินค้า")) }
+                            th class="num" { (t(lang, "Quantity", "จำนวน")) }
+                            th class="num" { (t(lang, "Total", "ยอดรวม")) }
+                        }
+                    }
+                    tbody {
+                        @for i in items {
+                            tr class="cart-line" {
+                                td {
+                                    @if i.unit_price_minor == 0 && i.line_total_minor == 0 {
+                                        span class="cart-line-unavailable" {
+                                            (i.product_name.clone())
+                                        }
+                                    } @else {
+                                        (i.product_name.clone())
+                                    }
+                                }
+                                td class="num" {
+                                    (i.quantity.to_string())
+                                }
+                                td class="num" {
+                                    (fmt_price(
+                                        Some(minor_to_major(i.line_total_minor as i64)),
+                                        currency,
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                }
+                div class="cart-totals" {
+                    span { (t(lang, "Total", "ยอดรวม")) }
+                    span class="cart-total" {
+                        (fmt_price(Some(minor_to_major(o.total_minor as i64)), currency))
+                    }
+                }
+            }
+            div class="shop-order-actions" {
+                a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
+                    (t(lang, "Continue shopping", "เลือกซื้อต่อ"))
+                }
+            }
+        }
+    }
+}
+
+/// The unknown-`num` 404 body (`c=order`): the message + the
+/// continue-shopping link (research 01(f)'s "Order not found." arm).
+pub fn order_missing(lang: Language, store: Option<&Store>) -> Pre {
+    not_found(
+        t(lang, "Order not found.", "ไม่พบคำสั่งซื้อ."),
+        &products_href(store),
+        t(lang, "Continue shopping", "เลือกซื้อต่อ"),
+    )
 }
 
 /// The shared 404 fragment: the "404" heading, the localized message,

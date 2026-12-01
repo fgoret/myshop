@@ -282,6 +282,7 @@ mod tests {
             name: format!("Product {pid}"),
             description: String::new(),
             price: price.map(|p| Decimal::from_str(p).unwrap()),
+            billing: None,
             image: None,
             media_id: None,
             media_width: None,
