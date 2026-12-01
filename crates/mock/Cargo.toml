@@ -9,3 +9,6 @@ workspace = true
 [dependencies]
 common = { path = "../common" }
 core = { path = "../core" }
+chrono = { workspace = true }
+image = { workspace = true }
+rust_decimal = { workspace = true }
