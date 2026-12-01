@@ -27,14 +27,22 @@ use std::process::{Command, Stdio};
 /// `extra_env` overrides any default CGI var (e.g.
 /// `MYSHOP_SEND_MINIFIED_LIBS`, `HTTP_REFERER`). `CONTENT_LENGTH=0` + null
 /// stdin mean an empty body; no `mshop` cookie means no session read.
-fn spawn_cgi(query: Option<&str>, extra_env: &[(&str, &str)]) -> std::process::Output {
+/// The cleared-environment CGI command scaffold every spawn shares: the
+/// built binary, `env_clear()`, the Apache routing vars, `HTTP_HOST`.
+/// The method + body shape is the caller's (the GET twin's
+/// `CONTENT_LENGTH=0` + null stdin; the POST twin's form body).
+fn cgi_command() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_myshop"));
     cmd.env_clear()
-        .env("REQUEST_METHOD", "GET")
         .env("SCRIPT_NAME", "/myshop")
         .env("PATH_INFO", "")
-        .env("CONTENT_LENGTH", "0")
         .env("HTTP_HOST", "myshop");
+    cmd
+}
+
+fn spawn_cgi(query: Option<&str>, extra_env: &[(&str, &str)]) -> std::process::Output {
+    let mut cmd = cgi_command();
+    cmd.env("REQUEST_METHOD", "GET").env("CONTENT_LENGTH", "0");
     if let Some(q) = query {
         cmd.env("QUERY_STRING", q);
     }
@@ -859,14 +867,10 @@ fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
 /// Apache delivers a classic form POST; the query keeps the routing
 /// fields, the body carries the form fields).
 fn spawn_cgi_post(query: &str, body: &str, extra_env: &[(&str, &str)]) -> std::process::Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_myshop"));
-    cmd.env_clear()
-        .env("REQUEST_METHOD", "POST")
-        .env("SCRIPT_NAME", "/myshop")
-        .env("PATH_INFO", "")
+    let mut cmd = cgi_command();
+    cmd.env("REQUEST_METHOD", "POST")
         .env("CONTENT_LENGTH", body.len().to_string())
         .env("CONTENT_TYPE", "application/x-www-form-urlencoded")
-        .env("HTTP_HOST", "myshop")
         .env("QUERY_STRING", query);
     for (k, v) in extra_env {
         cmd.env(k, v);
@@ -1415,13 +1419,24 @@ fn seed_altura_cart(tag: &str) -> (String, String, String) {
     (sessions, id, db_env)
 }
 
-/// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the checkout page's
+/// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the checkout screen's
 /// empty-cart arm → back to the store. No-DB shape: absent session (no
 /// lines) + no resolved store → the 302 to the bare products screen.
 #[test]
 fn the_checkout_empty_cart_arm_renders_back_to_the_store() {
     // No-DB arm (the ticket's no-DB pin): no session, no store.
     let out = spawn_cgi(Some("m=shop&c=checkout"), NO_DB_ENV);
+    wire::assert_redirect(out, "?m=shop&c=products");
+    // The no-DB `do_place` lands the same arm: the bag is keyed by the
+    // resolved store's slug, so no store → no bag → the empty-cart 302
+    // fires before the name/email validation (the validation failure's
+    // no-DB shape is therefore the empty-cart shape, pinned here; the
+    // validated arms are the live-census pins below).
+    let out = spawn_cgi_post(
+        "m=shop&c=checkout&a=do_place",
+        "name=No%20Db&email=no@db.example",
+        NO_DB_ENV,
+    );
     wire::assert_redirect(out, "?m=shop&c=products");
 
     // Live arm (store-scoped back target): the census DB, a fresh
@@ -1838,8 +1853,10 @@ fn the_order_lookup_pins_the_st_key_alone_the_order_store_context_and_the_404() 
         "the order's own store theme (no s=): {body}"
     );
     assert!(
-        body.contains("<h1>Order ST-9F3A7C21B4E8</h1>") && body.contains("Payment pending"),
-        "the number + the unpaid banner: {body}"
+        body.contains("<h1>Order ST-9F3A7C21B4E8</h1>")
+            && body.contains("Status")
+            && body.contains("Payment pending"),
+        "the number + the status row + the unpaid banner: {body}"
     );
     assert!(
         body.contains("Nara S.") && body.contains("nara@example.com"),
@@ -1869,8 +1886,11 @@ fn the_order_lookup_pins_the_st_key_alone_the_order_store_context_and_the_404() 
     let out = spawn_cgi(Some("m=shop&c=order&num=ST-8D2B5C60F417"), &db_env);
     let (_headers, body) = wire::split_out(out);
     assert!(
-        body.contains(r#"data-theme="hedgerow""#) && !body.contains("Payment pending"),
-        "the paid order: no banner, the order's store: {body}"
+        body.contains(r#"data-theme="hedgerow""#)
+            && body.contains("Status")
+            && body.contains("Paid")
+            && !body.contains("Payment pending"),
+        "the paid order: the status row, no banner, the order's store: {body}"
     );
     assert!(
         body.contains("Tom B.") && body.contains(r#"<span class="cart-total">$141.55</span>"#),

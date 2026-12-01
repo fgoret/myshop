@@ -50,6 +50,10 @@ const UNAVAILABLE_LINE_NAME: &str = "No longer available";
 /// Stripe checkout session `expires_at = now + 3600 s`).
 const SESSION_LIFETIME: Duration = Duration::hours(1);
 
+/// The `order_items.billing_type` snapshot when the catalog row carries
+/// no billing type (the `order_items` DDL default, spec §9.12).
+const DEFAULT_BILLING: &str = "one-time";
+
 /// A placement failure the controller can flash: the cart's amounts don't
 /// fit the ORM's i32 int pipeline (any line's minor price or the order
 /// total above `i32::MAX`), or the transaction itself failed.
@@ -110,11 +114,13 @@ fn item_snapshots(
                     .ok_or(PlaceError::AmountTooLarge)?;
                 (
                     l.name.clone(),
-                    l.billing.clone().unwrap_or_else(|| "one-time".into()),
+                    l.billing
+                        .clone()
+                        .unwrap_or_else(|| DEFAULT_BILLING.to_string()),
                     unit,
                 )
             }
-            None => (UNAVAILABLE_LINE_NAME.into(), "one-time".into(), 0),
+            None => (UNAVAILABLE_LINE_NAME.into(), DEFAULT_BILLING.to_string(), 0),
         };
         items.push(OrderItem {
             product_id: r.line.product_id,

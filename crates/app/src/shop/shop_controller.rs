@@ -206,6 +206,24 @@ impl<'a> ShopEnv<'a> {
         self.theme = theme;
     }
 
+    /// The request's bag lines for the resolved store (the `shop::cart`
+    /// keying) — the empty bag on the no-DB / no-store degrade (the
+    /// screens' empty state).
+    fn bag(&mut self) -> Vec<CartLine> {
+        self.store
+            .as_ref()
+            .map(|s| cart::load_lines(self.req, &s.store_slug))
+            .unwrap_or_default()
+    }
+
+    /// The checkout screens' empty-bag arm (spec §3.1: empty cart → back
+    /// to the store): the 302 to the store-scoped products screen.
+    /// `note` is the caller arm's eprintln diagnostic.
+    fn empty_bag_back_to_store(&self, note: &str) -> AppResponse {
+        eprintln!("myshop: shop: {note} → the products screen");
+        AppResponse::redirect(views::products_href(self.store.as_ref()), None)
+    }
+
     /// The bag's lines resolved against the store catalog (the `c=cart`
     /// row source): one join-free `listing_for_product` round trip per
     /// line; the no-DB / no-store degrade is every line's unavailable
@@ -341,11 +359,7 @@ fn cart(ctx: ShopEnv) -> AppResponse {
 /// region. No-DB / no-store degrade: the empty state.
 fn cart_page(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
-    let lines = ctx
-        .store
-        .as_ref()
-        .map(|s| cart::load_lines(ctx.req, &s.store_slug))
-        .unwrap_or_default();
+    let lines = ctx.bag();
     let resolved = ctx.resolve_cart(&lines);
     AppResponse::html(ctx.render(
         t(lang, "Cart", "ตะกร้า"),
@@ -401,11 +415,7 @@ fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
     );
 
     let mut flash: Option<&str> = None;
-    let mut lines = if ctx.store.is_some() {
-        cart::load_lines(ctx.req, &slug)
-    } else {
-        Vec::new()
-    };
+    let mut lines = ctx.bag();
 
     if let Some(pid) = id {
         if is_add {
@@ -468,14 +478,9 @@ fn checkout(ctx: ShopEnv) -> AppResponse {
 /// resolved store).
 fn checkout_page(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
-    let lines = ctx
-        .store
-        .as_ref()
-        .map(|s| cart::load_lines(ctx.req, &s.store_slug))
-        .unwrap_or_default();
+    let lines = ctx.bag();
     if lines.is_empty() {
-        eprintln!("myshop: shop: checkout with the empty cart → the products screen");
-        return AppResponse::redirect(views::products_href(ctx.store.as_ref()), None);
+        return ctx.empty_bag_back_to_store("checkout with the empty cart");
     }
     let resolved = ctx.resolve_cart(&lines);
     AppResponse::html(ctx.render(
@@ -513,14 +518,9 @@ fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
         .as_ref()
         .map(|s| s.store_slug.clone())
         .unwrap_or_default();
-    let lines = if ctx.store.is_some() {
-        cart::load_lines(ctx.req, &slug)
-    } else {
-        Vec::new()
-    };
+    let lines = ctx.bag();
     if lines.is_empty() {
-        eprintln!("myshop: shop: do_place with the empty cart → the products screen");
-        return AppResponse::redirect(views::products_href(ctx.store.as_ref()), None);
+        return ctx.empty_bag_back_to_store("do_place with the empty cart");
     }
     let resolved = ctx.resolve_cart(&lines);
     let name = ctx

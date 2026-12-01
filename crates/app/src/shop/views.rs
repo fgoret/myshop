@@ -633,6 +633,14 @@ pub fn order(lang: Language, store: Option<&Store>, o: &Order, items: &[OrderIte
                 }
                 div class="shop-order-meta" {
                     div class="field" {
+                        span class="lbl" { (t(lang, "Status", "สถานะ")) }
+                        @if o.payment_status == "paid" {
+                            (t(lang, "Paid", "ชำระแล้ว"))
+                        } @else {
+                            (t(lang, "Payment pending", "รอการชำระเงิน"))
+                        }
+                    }
+                    div class="field" {
                         span class="lbl" { (t(lang, "Name", "ชื่อ")) }
                         (o.customer_name.clone())
                     }
@@ -657,13 +665,12 @@ pub fn order(lang: Language, store: Option<&Store>, o: &Order, items: &[OrderIte
                         @for i in items {
                             tr class="cart-line" {
                                 td {
-                                    @if i.unit_price_minor == 0 && i.line_total_minor == 0 {
-                                        span class="cart-line-unavailable" {
-                                            (i.product_name.clone())
-                                        }
-                                    } @else {
-                                        (i.product_name.clone())
-                                    }
+                                    // The delisted lines' snapshot copy stands
+                                    // alone ("No longer available", the
+                                    // ticket-11 placement) — no styling proxy
+                                    // on the zero price (a genuinely free
+                                    // product would read unavailable).
+                                    (i.product_name.clone())
                                 }
                                 td class="num" {
                                     (i.quantity.to_string())
