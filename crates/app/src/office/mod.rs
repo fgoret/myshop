@@ -1,4 +1,4 @@
-//! The `m=office` back-office routing module — the office chrome shell
+//! The `m=office` routing module — the office chrome shell
 //! (myshop-port ticket 08, spec §3.2 / §4.5–§4.6) + the office screens
 //! (ticket 12):
 //!

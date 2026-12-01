@@ -1,4 +1,4 @@
-//! The office controller — the back office's `c`/`a` dispatch
+//! The office controller — the office's `c`/`a` dispatch
 //! (myshop-port ticket 08 shell; ticket 12 screens; spec §3.2).
 //!
 //! - `c=home` (and the absent/empty-`c` default): the office landing —
@@ -55,6 +55,7 @@ use crate::framework::i18n::t;
 use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
+use crate::framework::session_bag::session_cookie;
 use crate::framework::store_context;
 use crate::office::{settings, themes, views};
 use crate::shop::cart::save_flash;
@@ -143,10 +144,7 @@ impl<'a> OfficeEnv<'a> {
     /// classic 302 / htmx 200 + `HX-Redirect`, the exact `Set-Cookie`
     /// write-back (ADR-0008).
     fn success(&self, flash: &str, target: String) -> AppResponse {
-        let cookie = format!(
-            "mshop={}; Path=/; HttpOnly",
-            save_flash(self.req, Some(flash))
-        );
+        let cookie = session_cookie(&save_flash(self.req, Some(flash)));
         if self.req.hx_request {
             AppResponse::html_hx("", Some(cookie), Some(target))
         } else {
@@ -159,16 +157,20 @@ impl<'a> OfficeEnv<'a> {
     /// (the in-view error box, ADR-0008), the exact `Set-Cookie`
     /// write-back.
     fn failure(&self, flash: &str, target: String, fragment: Pre) -> AppResponse {
-        let cookie = format!(
-            "mshop={}; Path=/; HttpOnly",
-            save_flash(self.req, Some(flash))
-        );
+        let cookie = session_cookie(&save_flash(self.req, Some(flash)));
         if self.req.hx_request {
             AppResponse::html_hx(fragment.into_string(), Some(cookie), None)
         } else {
             AppResponse::redirect(target, Some(cookie))
         }
     }
+}
+
+/// The flash both write actions carry when the request resolves no
+/// store (the no-DB degrade — the ticket-11 "no store" copy the
+/// office's two actions share, one seam).
+fn no_store_flash(lang: Language) -> String {
+    t(lang, "No store is available.", "ไม่พบร้านที่จะแก้ไข").to_string()
 }
 
 /// The office's store switcher (spec §3.2): the published stores as the
@@ -188,11 +190,14 @@ fn store_switcher(lang: Language, db: &mut Database, current: Option<&Store>) ->
         select id="storeSwitch" class="store-switch"
                aria-label=(t(lang, "Store", "ร้านค้า")) {
             @for s in &stores {
-                option value=(s.store_slug.clone()) {
-                    @if current_slug.as_deref() == Some(s.store_slug.as_str()) {
-                        selected {}
+                @if current_slug.as_deref() == Some(s.store_slug.as_str()) {
+                    option value=(s.store_slug.clone()) selected=("selected") {
+                        (s.store_name.clone())
                     }
-                    (s.store_name.clone())
+                } @else {
+                    option value=(s.store_slug.clone()) {
+                        (s.store_name.clone())
+                    }
                 }
             }
         }
@@ -246,13 +251,12 @@ fn save_settings(mut ctx: OfficeEnv) -> AppResponse {
         currency: get("currency"),
         support_email: get("support_email"),
     };
-    let target = views::settings_href(ctx.store.as_ref());
+    let target = views::office_c_href("settings", ctx.store.as_ref());
 
-    let no_store = t(lang, "No store is available.", "ไม่พบร้านที่จะแก้ไข");
     let outcome = match ctx.store.as_mut() {
         None => {
             eprintln!("myshop: office: do_save without a resolved store → the no-store arm");
-            Err(no_store.to_string())
+            Err(no_store_flash(lang))
         }
         Some(store) => {
             let errors = settings::validate(lang, &values);
@@ -322,14 +326,13 @@ fn select_theme(mut ctx: OfficeEnv) -> AppResponse {
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or("");
-    let target = views::themes_href(ctx.store.as_ref());
+    let target = views::office_c_href("themes", ctx.store.as_ref());
 
-    let no_store = t(lang, "No store is available.", "ไม่พบร้านที่จะแก้ไข");
     let unknown = t(lang, "Unknown theme.", "ไม่พบธีมนี้");
     let outcome = match (ctx.store.as_ref(), themes::is_available(key)) {
         (None, _) => {
             eprintln!("myshop: office: do_select without a resolved store → the no-store arm");
-            Err(no_store.to_string())
+            Err(no_store_flash(lang))
         }
         (_, false) => {
             eprintln!("myshop: office: do_select with the unknown theme key '{key}'");

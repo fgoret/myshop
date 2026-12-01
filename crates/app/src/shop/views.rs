@@ -35,6 +35,7 @@ use maud::html;
 use crate::framework::dynamic_table::BARE_CGI;
 use crate::framework::i18n::t;
 use crate::framework::page::Pre;
+use crate::framework::store_context::{s_param, slug_of};
 use crate::shop::cart::{self, ResolvedLine};
 use crate::shop::catalog::Listing;
 use crate::shop::format::fmt_price;
@@ -44,20 +45,6 @@ use crate::shop::format::fmt_price;
 /// a photo, so the source's photo-first ordering is this same first-8
 /// slice of the `sort_order` listing).
 pub const FEATURED_COUNT: usize = 8;
-
-fn s_param(slug: &str) -> String {
-    if slug.is_empty() {
-        String::new()
-    } else {
-        format!("&s={slug}")
-    }
-}
-
-/// The store slug the inter-page links carry (`""` on the no-DB degrade —
-/// an absent `s=` resolves the default store, the degrade's shape).
-fn slug_of(store: Option<&Store>) -> &str {
-    store.map(|s| s.store_slug.as_str()).unwrap_or("")
-}
 
 fn currency_of(store: Option<&Store>) -> &str {
     store.map(|s| s.currency.as_str()).unwrap_or("USD")

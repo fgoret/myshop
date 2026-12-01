@@ -28,35 +28,16 @@ use maud::html;
 
 use crate::framework::i18n::t;
 use crate::framework::page::Pre;
+use crate::framework::store_context::{s_param, slug_of};
 use crate::office::settings::SettingsValues;
 use crate::office::themes;
 
-fn s_param(slug: &str) -> String {
-    if slug.is_empty() {
-        String::new()
-    } else {
-        format!("&s={slug}")
-    }
-}
-
-/// The resolved store's slug (`""` on the no-DB degrade — an absent
-/// `s=` resolves the default store, the degrade's shape).
-fn slug_of(store: Option<&Store>) -> &str {
-    store.map(|s| s.store_slug.as_str()).unwrap_or("")
-}
-
-pub(crate) fn settings_href(store: Option<&Store>) -> String {
-    format!("?m=office&c=settings{}", s_param(slug_of(store)))
-}
-
-pub(crate) fn themes_href(store: Option<&Store>) -> String {
-    format!("?m=office&c=themes{}", s_param(slug_of(store)))
-}
-
-/// The products screen's href (ticket 13 implements the screen; the
-/// launcher card's target is ready here).
-pub(crate) fn products_href(store: Option<&Store>) -> String {
-    format!("?m=office&c=products{}", s_param(slug_of(store)))
+/// The store-scoped href into an office screen (`c=` literal + the
+/// resolved store's `&s=<slug>` — the one seam the office's inter-page
+/// links and the write actions' redirect targets both build through;
+/// ticket 13's products screen takes the same seam).
+pub(crate) fn office_c_href(c: &str, store: Option<&Store>) -> String {
+    format!("?m=office&c={c}{}", s_param(slug_of(store)))
 }
 
 /// `c=home` (spec §3.2): the office landing — the current store (name,
@@ -90,7 +71,7 @@ pub fn home(lang: Language, store: Option<&Store>) -> Pre {
                 }
                 div class="cards" {
                     a class="card module-card"
-                       href=(maud::PreEscaped(settings_href(store))) {
+                       href=(maud::PreEscaped(office_c_href("settings", store))) {
                         i class="fa-solid fa-sliders" {};
                         div class="module-label" {
                             (t(lang, "Settings", "การตั้งค่า"))
@@ -104,7 +85,7 @@ pub fn home(lang: Language, store: Option<&Store>) -> Pre {
                         }
                     }
                     a class="card module-card"
-                       href=(maud::PreEscaped(themes_href(store))) {
+                       href=(maud::PreEscaped(office_c_href("themes", store))) {
                         i class="fa-solid fa-palette" {};
                         div class="module-label" {
                             (t(lang, "Themes", "ธีม"))
@@ -118,7 +99,7 @@ pub fn home(lang: Language, store: Option<&Store>) -> Pre {
                         }
                     }
                     a class="card module-card"
-                       href=(maud::PreEscaped(products_href(store))) {
+                       href=(maud::PreEscaped(office_c_href("products", store))) {
                         i class="fa-solid fa-boxes-stacked" {};
                         div class="module-label" {
                             (t(lang, "Products", "สินค้า"))

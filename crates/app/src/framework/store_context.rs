@@ -82,6 +82,25 @@ pub fn published_stores(db: &mut Database) -> Option<Vec<Store>> {
     Store::published(db, &HashSet::new()).ok()
 }
 
+/// The resolved store's slug (`""` on the no-DB degrade — an absent
+/// `s=` resolves the default store, the degrade's shape). Shared by the
+/// shop and office view `href` builders (the store dimension both
+/// surfaces carry).
+pub fn slug_of(store: Option<&Store>) -> &str {
+    store.map(|s| s.store_slug.as_str()).unwrap_or("")
+}
+
+/// The inter-page link's `&s=<slug>` store-scoping param (`""` for a
+/// slug-less link, which stays on the resolved / default store). The
+/// shared `href` seam the shop and office view builders both append.
+pub fn s_param(slug: &str) -> String {
+    if slug.is_empty() {
+        String::new()
+    } else {
+        format!("&s={slug}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
