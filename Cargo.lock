@@ -744,8 +744,11 @@ dependencies = [
 name = "mock"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "common",
  "core",
+ "image",
+ "rust_decimal",
 ]
 
 [[package]]

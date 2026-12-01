@@ -8,6 +8,7 @@
 //! guard → `drop_all_tables` → DDL → census on any open non-production
 //! schema.
 
+pub mod image;
 pub mod mock_myshop;
 
 pub use mock_myshop::MockMyshop;
