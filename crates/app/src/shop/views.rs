@@ -18,7 +18,7 @@
 //! non-default store never falls back to the default store.
 
 use common::framework::language::Language;
-use core::models::shop::price::{major_to_minor, minor_to_major};
+use core::models::shop::price::minor_to_major;
 use core::models::shop::store::Store;
 use maud::html;
 
@@ -349,22 +349,17 @@ fn qty_form(
 ) -> Pre {
     let url = cart_action_url(action, pid, Some(target), store);
     let glyph = if action == "do_add" { "+" } else { "−" };
-    if disabled {
-        html! {
-            form method="post" action=(maud::PreEscaped(url.clone()))
-                hx-post=(url) hx-target="#cart-region" hx-swap="outerHTML" {
-                button class="qty-btn" type="submit" disabled aria-label=(label) {
+    html! {
+        form method="post" action=(maud::PreEscaped(url.clone()))
+            hx-post=(url) hx-target="#cart-region" hx-swap="outerHTML" {
+            @match disabled {
+                true => button class="qty-btn" type="submit" disabled
+                    aria-label=(label) {
                     (glyph.to_string())
-                }
-            }
-        }
-    } else {
-        html! {
-            form method="post" action=(maud::PreEscaped(url.clone()))
-                hx-post=(url) hx-target="#cart-region" hx-swap="outerHTML" {
-                button class="qty-btn" type="submit" aria-label=(label) {
+                },
+                false => button class="qty-btn" type="submit" aria-label=(label) {
                     (glyph.to_string())
-                }
+                },
             }
         }
     }
@@ -462,17 +457,12 @@ fn cart_line(lang: Language, store: Option<&Store>, r: &ResolvedLine, currency: 
 }
 
 /// The line total (minor units, the store's currency display): the
-/// listing's price × qty — `–` when the line has no resolvable price
-/// (the unavailable shape stays out of the math, `shop::cart::subtotal_minor`).
+/// `cart::line_minor` seam × the formatter — `–` when the line has no
+/// resolvable price (the unavailable shape stays out of the math, the
+/// same seam the subtotal uses).
 fn line_total(r: &ResolvedLine, currency: &str) -> String {
-    match &r.listing {
-        Some(l) => match l.price.and_then(major_to_minor) {
-            Some(minor) => fmt_price(
-                Some(minor_to_major(minor * i64::from(r.line.qty))),
-                currency,
-            ),
-            None => "–".into(),
-        },
+    match cart::line_minor(r) {
+        Some(minor) => fmt_price(Some(minor_to_major(minor)), currency),
         None => "–".into(),
     }
 }

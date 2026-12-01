@@ -78,23 +78,35 @@ pub fn serialize_lines(lines: &[CartLine]) -> String {
 
 /// Parse a bag value back to lines; a malformed entry is dropped, not
 /// an error (the bag is shopper-writable only through the actions, so a
-/// bad segment is a stale / hand-edited value — degrade it away).
+/// bad segment is a stale / hand-edited value — degrade it away). A
+/// product may appear only once (research 01(a)'s dedup key = product
+/// id): a duplicated `pid` in a hand-edited value keeps its **first**
+/// entry.
 pub fn parse_lines(raw: Option<&str>) -> Vec<CartLine> {
-    raw.filter(|s| !s.trim().is_empty())
-        .map(|s| {
-            s.split(',')
-                .filter_map(|entry| {
-                    let (pid, qty) = entry.split_once(':')?;
-                    let pid = pid.trim().parse::<i32>().ok()?;
-                    let qty = qty.trim().parse::<i32>().ok()?;
-                    (pid > 0 && (CART_QTY_MIN..=CART_QTY_MAX).contains(&qty)).then_some(CartLine {
-                        product_id: pid,
-                        qty,
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+    let mut out = Vec::new();
+    if let Some(s) = raw.filter(|s| !s.trim().is_empty()) {
+        for entry in s.split(',') {
+            let Some((pid, qty)) = entry.split_once(':') else {
+                continue;
+            };
+            let Ok(pid) = pid.trim().parse::<i32>() else {
+                continue;
+            };
+            let Ok(qty) = qty.trim().parse::<i32>() else {
+                continue;
+            };
+            if pid > 0
+                && (CART_QTY_MIN..=CART_QTY_MAX).contains(&qty)
+                && !out.iter().any(|l: &CartLine| l.product_id == pid)
+            {
+                out.push(CartLine {
+                    product_id: pid,
+                    qty,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// `do_add` without a `qty` param (the source's `addToCart`, research
@@ -164,34 +176,25 @@ pub fn resolve_lines(db: &mut Database, store_id: i32, lines: &[CartLine]) -> Ve
         .collect()
 }
 
-/// The cart's subtotal in **minor units** (the spec §8 "cart
-/// invariants" pin target; ticket 11 re-derives the same math at
-/// placement): the sum over the resolvable lines of
-/// `major_to_minor(listing.price) × qty` — a line without a resolvable
-/// listing or without a price contributes 0 (it renders `–` and stays
-/// out of the total).
-pub fn subtotal_minor(resolved: &[ResolvedLine]) -> i64 {
-    resolved.iter().fold(0, |sum, r| {
-        let listing = match &r.listing {
-            Some(l) => l,
-            None => return sum,
-        };
-        let price = match listing.price {
-            Some(p) => p,
-            None => return sum,
-        };
-        let minor = match crate_price_minor(price) {
-            Some(m) => m,
-            None => return sum,
-        };
-        sum + minor * i64::from(r.line.qty)
-    })
+/// One line's total in **minor units**: `major_to_minor(listing.price)
+/// × qty` — the single per-line money seam (the `c=cart` row's total
+/// cell and the subtotal both derive from it; ticket 11 re-derives the
+/// same math at placement). `None` when the line has no resolvable
+/// listing or no price (the row renders `–` and stays out of the math).
+pub fn line_minor(r: &ResolvedLine) -> Option<i64> {
+    let listing = r.listing.as_ref()?;
+    listing
+        .price
+        .and_then(core::models::shop::price::major_to_minor)
+        .map(|minor| minor * i64::from(r.line.qty))
 }
 
-/// The major → minor conversion, named off the core seam (the indirection
-/// keeps the unit test above the `core` import boundary).
-fn crate_price_minor(major: impl std::convert::Into<rust_decimal::Decimal>) -> Option<i64> {
-    core::models::shop::price::major_to_minor(major.into())
+/// The cart's subtotal in **minor units** (the spec §8 "cart
+/// invariants" pin target): the sum of the resolvable lines'
+/// [`line_minor`] — a line without a resolvable listing or a price
+/// contributes 0.
+pub fn subtotal_minor(resolved: &[ResolvedLine]) -> i64 {
+    resolved.iter().filter_map(line_minor).sum()
 }
 
 /// Read the resolved store's cart lines from the request's session bag
@@ -314,6 +317,15 @@ mod tests {
         // A non-numeric pid with a valid shape (`0:5`) is dropped too:
         // the id must be positive.
         assert_eq!(parse_lines(Some("0:5")), Vec::new());
+    }
+
+    /// A product may appear only once (the dedup key = product id): a
+    /// duplicated `pid` in a hand-edited value keeps its first entry.
+    #[test]
+    fn parse_keeps_the_first_entry_of_a_duplicated_product() {
+        assert_eq!(parse_lines(Some("1:2,1:3")), vec![line(1, 2)]);
+        // A malformed duplicate still keeps the first valid entry.
+        assert_eq!(parse_lines(Some("1:2,1:200")), vec![line(1, 2)]);
     }
 
     /// `add_one` — the `do_add` no-`qty` arm: new lines start at 1,

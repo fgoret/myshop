@@ -336,9 +336,12 @@ fn cart_page(mut ctx: ShopEnv) -> AppResponse {
 /// `qty ≤ 0`) drops the line; a positive `qty` clamps to 1–99 and sets
 /// the line only if it is in the bag.
 ///
-/// Both arms prune the bag's stale lines (a line whose product no
-/// longer resolves in the store drops on the next write, when the DB
-/// is open), save the store's key back to the session bag (creating the
+/// The lines live in the bag until an explicit `do_remove` (or
+/// checkout clears the bag — ticket 11): a delisted line is **not**
+/// pruned on write — it renders the row's "no longer available" shape
+/// on reads and stays out of the minor-unit totals, nothing else.
+///
+/// Both arms save the store's key back to the session bag (creating the
 /// guest session on a first write — spec §4.4: the session carries the
 /// cart) + the optional flash, and answer per the wire:
 /// - **htmx** (`HX-Request: true`): 200 + `Set-Cookie` + the
@@ -396,16 +399,8 @@ fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
         flash = Some(unavailable);
     }
 
-    // The stale-line prune: with the DB open, a line whose product no
-    // longer resolves in the resolved store drops on this write (the
-    // read page renders the unavailable shape until then).
-    let mut pruned = lines;
-    if ctx.db.is_some() {
-        pruned.retain(|l| ctx.listing_for(l.product_id).is_some());
-    }
-
     let session_id = if ctx.store.is_some() {
-        cart::save_cart(ctx.req, &slug, &pruned, flash)
+        cart::save_cart(ctx.req, &slug, &lines, flash)
     } else {
         // No resolved store: no slug to key the bag under — the flash
         // (if any) still rides back to the redirected page.
@@ -414,7 +409,7 @@ fn cart_action(mut ctx: ShopEnv, is_add: bool) -> AppResponse {
     let cookie = format!("mshop={session_id}; Path=/; HttpOnly");
 
     if ctx.req.hx_request {
-        let resolved = ctx.resolve_cart(&pruned);
+        let resolved = ctx.resolve_cart(&lines);
         let body = views::cart_region(lang, ctx.store.as_ref(), flash, &resolved).into_string();
         AppResponse::html_hx(body, Some(cookie), None)
     } else {
