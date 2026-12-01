@@ -12,6 +12,10 @@
    the store's pinned key, the office renders `default` and the office
    head IIFE may override it to `dark` pre-paint from localStorage);
    `.dark` stays the dark-FAMILY flag (the office IIFE toggles it).
+   The six store-palette blocks carry a second, office-only scope arm
+   (`.theme-swatch[data-theme="…"]` — ticket 12's theme picker): the
+   swatch tiles preview each palette's own tokens without loading the
+   theme on the page (single source of truth, no value duplication).
 
    Token-gap resolutions (research-02 flagged the spider7 tokens with no
    source-theme equivalent; the faithful calls, noted per block):
@@ -61,7 +65,7 @@
 /* `default` — the house palette (spider7's light standard, self-contained
    block so the storefront fallback and the office light theme both
    resolve against it, not :root). */
-html[data-theme="default"]{
+.theme-swatch[data-theme="default"], html[data-theme="default"]{
   /* Backgrounds */ --bg-page:#f3f5f8; --card-bg:#ffffff; --border-c:#e4e9ef;
   /* Text */        --text-primary:#0f172a; --text-muted:#64748b; --text-faint:#9aa7b8;
   /* Field backgrounds & surface fills */ --field-bg:#f8fafc; --chip-bg:#edf2f7;
@@ -111,7 +115,7 @@ html[data-theme="dark"], .dark{
 /* ===== The five Standard store palettes (research-02 token tables) =====
    Each block is self-contained (the 35 tokens + color-scheme); the gap
    resolutions are noted in the header comment above. */
-html[data-theme="altura"]{
+.theme-swatch[data-theme="altura"], html[data-theme="altura"]{
   /* Surfaces */ --bg-page:#fff; --card-bg:#fff; --border-c:rgba(0,0,0,.1);
   --field-bg:#fff; --chip-bg:#f4f4f4; --row-hover:#f4f4f4; --header-bg:#fff;
   /* Text */ --text-primary:#000; --text-muted:rgba(0,0,0,.62);
@@ -136,7 +140,7 @@ html[data-theme="altura"]{
   --card-shadow:0; --card-border-width:0; --field-radius:10px; --seg-radius:14px;
   color-scheme:light;
 }
-html[data-theme="sundial"]{
+.theme-swatch[data-theme="sundial"], html[data-theme="sundial"]{
   /* Surfaces (radius 0 everywhere; 1px ink outlines) */ --bg-page:#fff;
   --card-bg:#fff; --border-c:rgba(18,18,18,.12);
   --field-bg:#fff; --chip-bg:#f3f3f3; --row-hover:#f6f6f6; --header-bg:#fff;
@@ -163,7 +167,7 @@ html[data-theme="sundial"]{
   --field-radius:0; --seg-radius:0;
   color-scheme:light;
 }
-html[data-theme="pepita"]{
+.theme-swatch[data-theme="pepita"], html[data-theme="pepita"]{
   /* Surfaces */ --bg-page:#fbf8f4; --card-bg:#fff; --border-c:#e6dfd7;
   --field-bg:#fff; --chip-bg:#f3ece4; --row-hover:#f3ece4; --header-bg:#fbf8f4;
   /* Text */ --text-primary:#1d1a19; --text-muted:#5b5552;
@@ -188,7 +192,7 @@ html[data-theme="pepita"]{
   --field-radius:10px; --seg-radius:11px;
   color-scheme:light;
 }
-html[data-theme="hedgerow"]{
+.theme-swatch[data-theme="hedgerow"], html[data-theme="hedgerow"]{
   /* Surfaces (warm-grey page, paper cards — the only outlined-card theme) */
   --bg-page:#efece7; --card-bg:#f8f6f2; --border-c:#d5d0c7;
   --field-bg:#f8f6f2; --chip-bg:#f8f6f2;
@@ -219,7 +223,7 @@ html[data-theme="hedgerow"]{
   --field-radius:6px; --seg-radius:7px;
   color-scheme:light;
 }
-html[data-theme="kinema"]{
+.theme-swatch[data-theme="kinema"], html[data-theme="kinema"]{
   /* Surfaces (the Spotlight pass; the header is borderless — the 1px rule
      still reads on white) */ --bg-page:#fff; --card-bg:#fff;
   --border-c:#e8e8e8;
@@ -379,10 +383,10 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .home-landing .card p{ color:var(--text-muted); }
 @media (max-width:48rem){ .home-landing .cards{ grid-template-columns:1fr; } }
 
-/* The storefront / office placeholder home screens (tickets 09 / 12
-   replace the content; the card skin stands). */
-.shop-home .card, .office-home .card{ padding:1rem 1.25rem; max-width:40rem; }
-.shop-home .card p, .office-home .card p{ color:var(--text-muted); }
+/* The storefront home placeholder skin (ticket 09's content; the card
+   skin stands). */
+.shop-home .card{ padding:1rem 1.25rem; max-width:40rem; }
+.shop-home .card p{ color:var(--text-muted); }
 
 /* The storefront screens (ticket 09, spec §3.1): the kept components
    (.card / .btn-primary / .field / the myshop-table* region / the
@@ -490,6 +494,61 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .shop-order-meta .field>span:not(.lbl){ font-size:.875rem; color:var(--text-primary); }
 .shop-order-actions{ margin-top:1rem; }
 .shop-order-actions .btn-ghost{ width:auto; display:inline-flex; }
+
+/* The office screens (ticket 12, spec §3.2): the current-store card +
+   the launcher cards on `c=home`, the settings form card, and the
+   theme picker's swatch grid. Design tokens only (var(--...)). */
+.office-home .card{ padding:1rem 1.25rem; max-width:40rem; }
+.office-home .card h1{ margin:0 0 .25rem; font-size:1.25rem; }
+.office-home .card p{ margin:0; color:var(--text-muted); }
+.office-home .module-card i{ font-size:1.25rem; color:var(--brand);
+  display:block; margin-bottom:.5rem; }
+.office-home .module-card p{ color:var(--text-muted); font-size:.75rem;
+  margin:.25rem 0 0; }
+.office-settings{ max-width:44rem; }
+.office-settings .card{ padding:1.25rem; }
+.office-settings-form .field{ margin-bottom:.75rem; }
+.office-form-buttons{ margin-top:1rem; }
+.office-form-buttons .btn-primary{ width:auto; }
+.office-themes{ max-width:44rem; }
+.office-themes .card{ padding:1.25rem; }
+.office-themes-intro{ color:var(--text-muted); margin:0 0 1rem; }
+/* The theme picker's swatch grid (the ticket-12 decision): each tile
+   carries the picked theme's own token block via the scoped
+   `.theme-swatch[data-theme="…"]` arm on the `html[data-theme]`
+   blocks above — the preview reads that palette's CSS variables
+   (single source of truth) without loading the theme on the page. */
+.theme-swatches{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:.75rem; margin-bottom:1rem; }
+@media (max-width:48rem){ .theme-swatches{
+  grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.theme-swatch{ position:relative; display:block; overflow:hidden;
+  border:1px solid var(--border-c); border-radius:var(--field-radius);
+  background:var(--card-bg); cursor:pointer;
+  transition:border-color .15s,box-shadow .15s; }
+.theme-swatch:hover{ border-color:var(--brand); }
+.theme-swatch.is-active{ border-color:var(--brand);
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--brand) 35%, transparent); }
+.theme-swatch input{ position:absolute; width:1px; height:1px;
+  opacity:0; margin:0; }
+.theme-swatch-preview{ display:block; height:4.5rem; padding:.5rem;
+  background:var(--bg-page); }
+.swatch-card{ display:block; height:100%; padding:.45rem;
+  background:var(--card-bg); border:var(--card-border-width) solid var(--border-c);
+  border-radius:var(--card-radius); box-shadow:var(--card-shadow); }
+.swatch-line{ display:block; height:.28rem; width:80%; border-radius:.14rem;
+  background:var(--text-primary); opacity:.75; }
+.swatch-line.muted{ width:55%; background:var(--text-muted);
+  opacity:.45; margin-top:.3rem; }
+.swatch-accent{ display:block; height:.62rem; width:2.4rem;
+  border-radius:.14rem; background:var(--brand); margin-top:.45rem; }
+.theme-swatch-label{ display:flex; align-items:center;
+  justify-content:space-between; gap:.5rem; padding:.45rem .55rem;
+  font-size:.75rem; font-weight:600; color:var(--text-primary); }
+.theme-swatch.is-active .theme-swatch-label{ color:var(--brand); }
+.theme-swatch-current{ font-size:.58rem; font-weight:700;
+  letter-spacing:.05em; text-transform:uppercase; color:var(--brand);
+  background:var(--chip-bg); padding:.1rem .35rem; border-radius:999px; }
 
 /* The ADR-0010 list-table region (ticket 05's `dynamic_table.rs`
    `myshop-table*` contract — spider7's `bank-table*` family
