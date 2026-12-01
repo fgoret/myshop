@@ -1,7 +1,7 @@
 //! The major↔minor currency-unit conversion helpers (myshop-port ticket
-//! 06), ported from the source's price guard: vendiac
+//! 06), ported from the source app's price guard
 //! `PublicCart.price(value: String): Option[Long]`
-//! (`tonkla/vendiac-website/app/src/main/scala/com/vendiac/PublicCart.scala:21`):
+//! (the source `PublicCart.scala:21`):
 //!
 //! ```scala
 //! def price(value: String): Option[Long] =

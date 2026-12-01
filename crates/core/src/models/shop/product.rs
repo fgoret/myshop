@@ -1,6 +1,6 @@
 //! The `products` table descriptor + `Product` domain type — the spec §5
 //! faithful-minimal port of the source `public.products` (DDL source of
-//! record: `tonkla/vendiac-website/app/src/test/resources/schema.sql`),
+//! record: the source app's test-resources `schema.sql`),
 //! re-typed for MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `products` columns kept (spec §5): `id`, `product_id`, `name`,

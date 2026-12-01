@@ -19,6 +19,8 @@
 mod allocator;
 mod framework;
 mod home;
+mod office;
+mod shop;
 
 use allocator::TrackingAllocator;
 use std::collections::HashMap;

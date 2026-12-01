@@ -1,6 +1,6 @@
 //! The `theme_settings` table descriptor + `ThemeSettings` domain type — the
 //! spec §5 faithful-minimal port of the source `public.external_theme_settings`
-//! (DDL source of record: `tonkla/vendiac-website/app/src/test/resources/schema.sql`),
+//! (DDL source of record: the source app's test-resources `schema.sql`),
 //! re-typed for MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_theme_settings` columns kept (spec §5): `id`, `store_id`
@@ -11,10 +11,10 @@
 //! - `id` / `store_id` are source `numeric(20,0)` → `BigIntField`
 //!   (`BIGINT`, spec §5; the value pipeline is the ORM's `i32` int
 //!   pipeline).
-//! - `theme_key` default re-keyed `'vendiac-default'` → `'default'` (the
-//!   source's key is branding; the theme picker, ticket 12, resolves keys
-//!   against the ported theme catalog, ticket 08, where `'default'` is the
-//!   canonical key).
+//! - `theme_key` default re-keyed off the source's vendor-default key →
+//!   `'default'` (the source's key carries the source branding; the theme
+//!   picker, ticket 12, resolves keys against the ported theme catalog,
+//!   ticket 08, where `'default'` is the canonical key).
 //! - `settings_json` / `sections_json` are source-nullable `text` columns;
 //!   the ORM has no nullable text field, so they map to the `TextField`
 //!   pipeline (`NULL` reads back as the empty string — ticket 06 decision,
@@ -85,7 +85,7 @@ impl Default for ThemeSettings {
         Self {
             id: 0,
             store_id: 0,
-            // Re-keyed from the source `'vendiac-default'` (module docs).
+            // Re-keyed off the source's vendor-default key (module docs).
             theme_key: "default".into(),
             // Source DDL default: `design_status … DEFAULT 'default'`.
             design_status: "default".into(),

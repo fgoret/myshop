@@ -1,6 +1,6 @@
 //! The `stores` table descriptor + `Store` domain type — the spec §5
 //! faithful-minimal port of the source `public.external_stores` (DDL source of
-//! record: `tonkla/vendiac-website/app/src/test/resources/schema.sql`),
+//! record: the source app's test-resources `schema.sql`),
 //! re-typed for MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_stores` columns kept (spec §5): `id`, `plan_key`,
@@ -179,6 +179,38 @@ impl Store {
         deps: &HashSet<&'static str>,
     ) -> Result<Option<Store>, DbException> {
         store_table().find(db, id, deps)
+    }
+
+    /// Find a `stores` row by its unique `store_slug` (the `s=` param
+    /// address, spec §3.1). `Ok(None)` when absent.
+    pub fn find_by_slug(
+        db: &mut Database,
+        slug: &str,
+        deps: &HashSet<&'static str>,
+    ) -> Result<Option<Store>, DbException> {
+        Ok(store_table()
+            .find_by_str(db, STORE_SLUG, slug, Some(ID), deps)?
+            .into_iter()
+            .next())
+    }
+
+    /// The published `stores` in seed (`id`) order — the office store
+    /// switcher's list (spec §3.2).
+    pub fn published(
+        db: &mut Database,
+        deps: &HashSet<&'static str>,
+    ) -> Result<Vec<Store>, DbException> {
+        store_table().find_by_str(db, STATUS, "published", Some(ID), deps)
+    }
+
+    /// The default store (spec §3.1: `s=` absent or unknown → the default
+    /// store, the first seeded, deterministic — the smallest-id published
+    /// row). `Ok(None)` when no store is published.
+    pub fn default_store(
+        db: &mut Database,
+        deps: &HashSet<&'static str>,
+    ) -> Result<Option<Store>, DbException> {
+        Ok(Self::published(db, deps)?.into_iter().next())
     }
 }
 

@@ -1,7 +1,468 @@
-/* myshop.css — placeholder (myshop-port ticket 05).
-   Ticket 08 replaces this with the adapted spider7 stylesheet: the
-   35-token contract, the `html[data-theme]` blocks (the five demo
-   store-theme palettes + `default` + office `dark`), and the kept
-   components (.card, .btn-primary, .field, the myshop-table* region,
-   the launcher card grid). */
-body{ margin:0; font-family:Inter,"Noto Sans Thai",sans-serif; }
+/* myshop — hand-written component CSS (no Tailwind), spec §4.7.
+   Adapted from spider7's static/css/spider7.css (ticket 05 copy, ticket 08
+   re-shape): the 35-token contract with one self-contained
+   `html[data-theme]` block per theme — `default` (the spider7 light
+   standard, the MyShop house palette), `dark` (the spider7 std-dark set,
+   the office dark theme), and the five Standard store palettes
+   (altura / sundial / pepita / hedgerow / kinema) mapped off the
+   research-02 per-theme token tables. Each named block covers the whole
+   token set, so nothing is inherited from `:root`/`.dark`; those
+   selectors (element + attribute) out-rank `:root` and `.dark`.
+   `data-theme` is set on `<html>` server-side (the storefront renders
+   the store's pinned key, the office renders `default` and the office
+   head IIFE may override it to `dark` pre-paint from localStorage);
+   `.dark` stays the dark-FAMILY flag (the office IIFE toggles it).
+
+   Token-gap resolutions (research-02 flagged the spider7 tokens with no
+   source-theme equivalent; the faithful calls, noted per block):
+   - `--text-faint`: derived per theme at ~ink @ 35–45% (the source themes
+     stop at a muted tier).
+   - `--status-keep` / `-bg`: where the source theme uses no green tier,
+     derived from the theme's ink (hedgerow takes its original olive
+     #4a5a2c, which survives there in presets / the wordmark).
+   - `--hero-grad`: the source themes carry no gradients (flat photo +
+     rgba(0,0,0,.56) scrim, #1a1a1a fallback) — the token is the flat
+     fallback colour; hedgerow's statement tiles sit on #e2ded6.
+   - `--chart-*` / `--progress-track`: copied off the status trio / the
+     theme's neutral hairline (storefront-only use; the blocks stay
+     self-contained).
+   - sundial's `--status-stop` is its blue badge #334fb4 (badge accent
+     riding the stop slot — the closest slot).
+   - hedgerow's `--seg-active-bg` is transparent (the quiet text tabs;
+     the underline treatment is element-level, not a token).
+
+   Per-theme typography (the ticket 08 display-font decision, ADR-0003):
+   the five source display/wordmark faces are NOT vendored — body and
+   display both run on the vendored Inter (400–800) + Noto Sans Thai, with
+   per-theme weight/tracking tweaks scoped under the same
+   `html[data-theme]` selectors (the blocks below the component rules). */
+
+:root{
+  /* Backgrounds */ --bg-page:#f3f5f8; --card-bg:#ffffff; --border-c:#e4e9ef;
+  /* Text */        --text-primary:#0f172a; --text-muted:#64748b; --text-faint:#9aa7b8;
+  /* Field backgrounds & surface fills */ --field-bg:#f8fafc; --chip-bg:#edf2f7;
+  --row-hover:#f1f5f9; --header-bg:#ffffff;
+  /* Segmented control */ --seg-bg:#edf1f6; --seg-active-bg:#ffffff; --seg-active-text:#0f172a;
+  /* Progress bar track */ --progress-track:#e6ebf1;
+  /* Colour theming (brand, status) */ --brand:#0d9488;
+  --hero-grad:linear-gradient(135deg,#14b8a6 0%,#0d9488 45%,#0f766e 100%);
+  /* Keep = green | Review = amber | Stop = rose */ --status-keep:#047857;
+  --status-keep-bg:rgba(5,150,105,.1);
+  --status-review:#b45309; --status-review-bg:rgba(217,119,6,.13);
+  --status-stop:#be123c;  --status-stop-bg:rgba(244,63,94,.1);
+  /* Chart fills / dots */ --chart-keep:#10b981; --chart-review:#f59e0b; --chart-stop:#f43f5e;
+  /* Chart internals */ --chart-grid:rgba(100,116,139,.14); --chart-label:#64748b;
+  /* Tooltips */ --tooltip-bg:#ffffff; --tooltip-text:#0f172a; --tooltip-border:#dbe2ea;
+  /* Geometry */ --card-radius:1rem; --card-shadow:0 1px 2px rgba(15,23,42,.05);
+  --card-border-width:1px; --field-radius:.65rem; --seg-radius:.7rem;
+  color-scheme:light; /* the open <select> popup's native chrome follows the theme's scheme */
+}
+
+/* `default` — the house palette (spider7's light standard, self-contained
+   block so the storefront fallback and the office light theme both
+   resolve against it, not :root). */
+html[data-theme="default"]{
+  /* Backgrounds */ --bg-page:#f3f5f8; --card-bg:#ffffff; --border-c:#e4e9ef;
+  /* Text */        --text-primary:#0f172a; --text-muted:#64748b; --text-faint:#9aa7b8;
+  /* Field backgrounds & surface fills */ --field-bg:#f8fafc; --chip-bg:#edf2f7;
+  --row-hover:#f1f5f9; --header-bg:#ffffff;
+  /* Segmented control */ --seg-bg:#edf1f6; --seg-active-bg:#ffffff; --seg-active-text:#0f172a;
+  /* Progress bar track */ --progress-track:#e6ebf1;
+  /* Colour theming (brand, status) */ --brand:#0d9488;
+  --hero-grad:linear-gradient(135deg,#14b8a6 0%,#0d9488 45%,#0f766e 100%);
+  /* Keep = green | Review = amber | Stop = rose */ --status-keep:#047857;
+  --status-keep-bg:rgba(5,150,105,.1);
+  --status-review:#b45309; --status-review-bg:rgba(217,119,6,.13);
+  --status-stop:#be123c;  --status-stop-bg:rgba(244,63,94,.1);
+  /* Chart fills / dots */ --chart-keep:#10b981; --chart-review:#f59e0b; --chart-stop:#f43f5e;
+  /* Chart internals */ --chart-grid:rgba(100,116,139,.14); --chart-label:#64748b;
+  /* Tooltips */ --tooltip-bg:#ffffff; --tooltip-text:#0f172a; --tooltip-border:#dbe2ea;
+  /* Geometry */ --card-radius:1rem; --card-shadow:0 1px 2px rgba(15,23,42,.05);
+  --card-border-width:1px; --field-radius:.65rem; --seg-radius:.7rem;
+  color-scheme:light; /* the open <select> popup's native chrome follows the theme's scheme */
+}
+
+/* `dark` — the office dark set (spider7's std-dark block, verbatim).
+   `.dark` mirrors it: the office IIFE sets both the attribute and the
+   family class pre-paint. */
+html[data-theme="dark"], .dark{
+  /* Backgrounds */ --bg-page:#0a101d; --card-bg:#111a2b; --border-c:#263450;
+  /* Text */ --text-primary:#e7edf6; --text-muted:#8fa1ba; --text-faint:#5d6f8a;
+  /* Field backgrounds & surface fills */ --field-bg:#0d1526; --chip-bg:#1c2941;
+  --row-hover:rgba(148,163,184,.07); --header-bg:#0a101d;
+  /* Segmented control */ --seg-bg:#1a2438; --seg-active-bg:#33415e;
+  --seg-active-text:#f1f5fb;
+  /* Progress bar track */ --progress-track:rgba(148,163,184,.15);
+  /* Colour theming (brand, status) */ --brand:#2dd4bf;
+  --hero-grad:linear-gradient(135deg,#0f766e 0%,#115e59 55%,#134e4a 100%);
+  /* Keep = green | Review = amber | Stop = rose */
+  --status-keep:#34d399; --status-keep-bg:rgba(52,211,153,.14);
+  --status-review:#fbbf24; --status-review-bg:rgba(251,191,36,.13);
+  --status-stop:#fb7185; --status-stop-bg:rgba(251,113,133,.14);
+  /* Chart fills / dots */ --chart-keep:#34d399; --chart-review:#fbbf24; --chart-stop:#fb7185;
+  /* Chart internals */ --chart-grid:rgba(148,163,184,.12); --chart-label:#a5b4cb;
+  /* Tooltips */ --tooltip-bg:#1c2739; --tooltip-text:#e7edf6; --tooltip-border:#2d3c5c;
+  /* Geometry (standard values, matching :root) */
+  --card-radius:1rem; --card-shadow:0 1px 2px rgba(15,23,42,.05); --card-border-width:1px;
+  --field-radius:.65rem; --seg-radius:.7rem;
+  color-scheme:dark; /* the open <select> popup's native chrome follows the theme's scheme */
+}
+
+/* ===== The five Standard store palettes (research-02 token tables) =====
+   Each block is self-contained (the 35 tokens + color-scheme); the gap
+   resolutions are noted in the header comment above. */
+html[data-theme="altura"]{
+  /* Surfaces */ --bg-page:#fff; --card-bg:#fff; --border-c:rgba(0,0,0,.1);
+  --field-bg:#fff; --chip-bg:#f4f4f4; --row-hover:#f4f4f4; --header-bg:#fff;
+  /* Text */ --text-primary:#000; --text-muted:rgba(0,0,0,.62);
+  /* gap: no third text tier — derived at ink @ 40% */ --text-faint:rgba(0,0,0,.4);
+  /* Segmented control (ink-outlined filter buttons; pressed = ink fill) */
+  --seg-bg:transparent; --seg-active-bg:#000; --seg-active-text:#fff;
+  /* gap: no progress UI — the photo-background neutral */ --progress-track:#f4f4f4;
+  /* Colour theming (accent = ink; monochrome, image-led) */ --brand:#000;
+  /* gap: no gradients in the source — the flat photo fallback */ --hero-grad:#1a1a1a;
+  /* gap: green tier unused — derived from the ink */ --status-keep:#000;
+  --status-keep-bg:rgba(0,0,0,.08);
+  /* low-stock amber / sale-now red */ --status-review:#8a4b00;
+  --status-review-bg:rgba(138,75,0,.12);
+  --status-stop:#b3261e; --status-stop-bg:rgba(179,38,30,.12);
+  /* gap: copy of the status trio */ --chart-keep:#000; --chart-review:#8a4b00;
+  --chart-stop:#b3261e;
+  /* gap: the hairline + the faint tier */ --chart-grid:rgba(0,0,0,.08);
+  --chart-label:rgba(0,0,0,.4);
+  /* Tooltips (cart popover) */ --tooltip-bg:#fff; --tooltip-text:#000;
+  --tooltip-border:rgba(0,0,0,.1);
+  /* Geometry (photo tiles square; no shadows) */ --card-radius:0;
+  --card-shadow:0; --card-border-width:0; --field-radius:10px; --seg-radius:14px;
+  color-scheme:light;
+}
+html[data-theme="sundial"]{
+  /* Surfaces (radius 0 everywhere; 1px ink outlines) */ --bg-page:#fff;
+  --card-bg:#fff; --border-c:rgba(18,18,18,.12);
+  --field-bg:#fff; --chip-bg:#f3f3f3; --row-hover:#f6f6f6; --header-bg:#fff;
+  /* Text */ --text-primary:#121212; --text-muted:rgba(18,18,18,.75);
+  /* gap: no third text tier — derived at ink @ 45% */ --text-faint:rgba(18,18,18,.45);
+  /* Segmented control */ --seg-bg:transparent; --seg-active-bg:#121212;
+  --seg-active-text:#fff;
+  /* gap: no progress UI — the cream neutral */ --progress-track:#f3f3f3;
+  /* Colour theming (accent = ink) */ --brand:#121212;
+  /* gap: no gradients — the flat banner fallback */ --hero-grad:#1a1a1a;
+  /* gap: green tier unused — derived from the ink */ --status-keep:#121212;
+  --status-keep-bg:rgba(18,18,18,.08);
+  /* low-stock amber; the blue badge rides the stop slot (badge accent,
+     the closest slot) */ --status-review:#8a4b00;
+  --status-review-bg:rgba(138,75,0,.12);
+  --status-stop:#334fb4; --status-stop-bg:rgba(51,79,180,.12);
+  /* gap: copy of the status trio */ --chart-keep:#121212; --chart-review:#8a4b00;
+  --chart-stop:#334fb4;
+  /* gap: hairline + faint tier */ --chart-grid:rgba(18,18,18,.08);
+  --chart-label:rgba(18,18,18,.45);
+  /* Tooltips */ --tooltip-bg:#fff; --tooltip-text:#121212;
+  --tooltip-border:rgba(18,18,18,.12);
+  /* Geometry */ --card-radius:0; --card-shadow:0; --card-border-width:0;
+  --field-radius:0; --seg-radius:0;
+  color-scheme:light;
+}
+html[data-theme="pepita"]{
+  /* Surfaces */ --bg-page:#fbf8f4; --card-bg:#fff; --border-c:#e6dfd7;
+  --field-bg:#fff; --chip-bg:#f3ece4; --row-hover:#f3ece4; --header-bg:#fbf8f4;
+  /* Text */ --text-primary:#1d1a19; --text-muted:#5b5552;
+  /* gap: no third text tier — derived ~40% of the muted tier */
+  --text-faint:#8a817a;
+  /* Segmented control (1.00 pass: ink-filled press) */ --seg-bg:transparent;
+  --seg-active-bg:#1d1a19; --seg-active-text:#fff;
+  /* the cart meter track */ --progress-track:#f3ece4;
+  /* Colour theming (the coral — the one true chromatic accent) */
+  --brand:#c2410c;
+  /* gap: no gradients — the flat photo fallback */ --hero-grad:#1a1a1a;
+  /* the discount chip green / low-stock brown / coral doubles as sale */
+  --status-keep:#1e4d00; --status-keep-bg:#dcefd0;
+  --status-review:#8a3a00; --status-review-bg:rgba(138,58,0,.12);
+  --status-stop:#c2410c; --status-stop-bg:rgba(194,65,12,.12);
+  /* gap: copy of the status trio */ --chart-keep:#1e4d00; --chart-review:#8a3a00;
+  --chart-stop:#c2410c;
+  /* gap: the hairline + the faint tier */ --chart-grid:#e6dfd7;
+  --chart-label:#8a817a;
+  /* Tooltips */ --tooltip-bg:#fff; --tooltip-text:#1d1a19; --tooltip-border:#e6dfd7;
+  /* Geometry */ --card-radius:12px; --card-shadow:0; --card-border-width:0;
+  --field-radius:10px; --seg-radius:11px;
+  color-scheme:light;
+}
+html[data-theme="hedgerow"]{
+  /* Surfaces (warm-grey page, paper cards — the only outlined-card theme) */
+  --bg-page:#efece7; --card-bg:#f8f6f2; --border-c:#d5d0c7;
+  --field-bg:#f8f6f2; --chip-bg:#f8f6f2;
+  /* gap: no fill hover in the source (cards use border→ink) — derived
+     between the page and the paper */ --row-hover:#f0ede6;
+  --header-bg:#efece7;
+  /* Text */ --text-primary:#232622; --text-muted:#5a5c57;
+  /* gap: no third text tier — derived ~45% */ --text-faint:#8b8d85;
+  /* Segmented control (quiet text tabs: no chip, no fill — the underline
+     is element-level) */ --seg-bg:transparent; --seg-active-bg:transparent;
+  --seg-active-text:#232622;
+  /* gap: no progress UI — the hairline */ --progress-track:#d5d0c7;
+  /* Colour theming (the 1.00 darkened olive/near-ink) */ --brand:#2b302a;
+  /* gap: no statement image — the flat collage-tile ground */ --hero-grad:#e2ded6;
+  /* gap: green tier unused — the original olive survives in this theme's
+     presets / wordmark */ --status-keep:#4a5a2c;
+  --status-keep-bg:rgba(74,90,44,.12);
+  /* clay (low-stock) / the dark sale badge */ --status-review:#9c4a2f;
+  --status-review-bg:rgba(156,74,47,.12);
+  --status-stop:#2b302a; --status-stop-bg:rgba(43,48,42,.12);
+  /* gap: copy of the status trio */ --chart-keep:#4a5a2c; --chart-review:#9c4a2f;
+  --chart-stop:#2b302a;
+  /* gap: the hairline + the faint tier */ --chart-grid:#d5d0c7;
+  --chart-label:#8b8d85;
+  /* Tooltips */ --tooltip-bg:#f8f6f2; --tooltip-text:#232622;
+  --tooltip-border:#d5d0c7;
+  /* Geometry */ --card-radius:6px; --card-shadow:0; --card-border-width:1px;
+  --field-radius:6px; --seg-radius:7px;
+  color-scheme:light;
+}
+html[data-theme="kinema"]{
+  /* Surfaces (the Spotlight pass; the header is borderless — the 1px rule
+     still reads on white) */ --bg-page:#fff; --card-bg:#fff;
+  --border-c:#e8e8e8;
+  --field-bg:#fff; --chip-bg:#f3f2f0; --row-hover:#f6f5f2; --header-bg:#fff;
+  /* Text */ --text-primary:#202020; --text-muted:#595959;
+  /* gap: no third text tier — derived ~60% */ --text-faint:#989898;
+  /* Segmented control */ --seg-bg:transparent; --seg-active-bg:#121212;
+  --seg-active-text:#fff;
+  /* gap: no progress UI — the soft neutral */ --progress-track:#f3f2f0;
+  /* Colour theming (ink; the #ffe667 yellow is the secondary accent with
+     no token slot — ADR-0003) */ --brand:#202020;
+  /* gap: no gradients — the flat fallback */ --hero-grad:#1a1a1a;
+  /* gap: no stock tiers in the Spotlight pass — derived from the ink and
+     the badge */ --status-keep:#202020; --status-keep-bg:rgba(32,32,32,.08);
+  --status-review:#232323; --status-review-bg:rgba(35,35,35,.1);
+  --status-stop:#232323; --status-stop-bg:rgba(35,35,35,.1);
+  /* gap: copy of the status trio */ --chart-keep:#202020;
+  --chart-review:#232323; --chart-stop:#232323;
+  /* gap: the hairline + the faint tier */ --chart-grid:#e8e8e8;
+  --chart-label:#989898;
+  /* Tooltips */ --tooltip-bg:#fff; --tooltip-text:#202020;
+  --tooltip-border:#e8e8e8;
+  /* Geometry */ --card-radius:4px; --card-shadow:0; --card-border-width:0;
+  --field-radius:2px; --seg-radius:4px;
+  color-scheme:light;
+}
+
+/* Base */
+body{ background:var(--bg-page); color:var(--text-primary);
+  /* Inter first (Latin), then Noto Sans Thai (Thai, via the per-range
+     @font-face in fonts/noto-thai.css), then the system fallbacks —
+     per-range font selection pulls Thai glyphs from Noto and everything
+     else from Inter with no per-element CSS. */
+  font-family:Inter,"Noto Sans Thai",ui-sans-serif,system-ui,sans-serif;
+  font-size:.875rem; line-height:1.5; margin:0; }
+main{ max-width:72rem; margin:0 auto; padding:1rem; }
+[hidden]{ display:none !important; }
+
+/* Scrollbars: apply the page theme to the page scroller + the
+   list-table scroll region (the office pinned-chrome scroller set
+   grows with the office layout, ticket 12). Colours derive from the
+   existing tokens — no new tokens (the 35-token + color-scheme
+   contract stands). */
+html{ scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb, var(--text-faint) 55%, transparent) transparent; }
+html::-webkit-scrollbar, .myshop-table-scroll::-webkit-scrollbar{ width:0.85rem; height:0.85rem; }
+html::-webkit-scrollbar-track, .myshop-table-scroll::-webkit-scrollbar-track{ background:transparent; }
+html::-webkit-scrollbar-thumb, .myshop-table-scroll::-webkit-scrollbar-thumb{
+  background:color-mix(in srgb, var(--text-faint) 45%, transparent); border-radius:999px; }
+html::-webkit-scrollbar-thumb:hover, .myshop-table-scroll::-webkit-scrollbar-thumb:hover{
+  background:color-mix(in srgb, var(--text-faint) 85%, transparent); }
+
+/* Cards */
+.card{ background:var(--card-bg); border:var(--card-border-width) solid var(--border-c);
+  border-radius:var(--card-radius); box-shadow:var(--card-shadow); }
+.card-title{ font-size:.68rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-muted); }
+.card-title i{ opacity:.6; }
+
+/* Buttons */
+.btn-primary{ display:inline-flex; align-items:center; justify-content:center; width:100%;
+  padding:.55rem .85rem; border:1px solid transparent; border-radius:var(--field-radius);
+  font-size:.8125rem; font-weight:600; color:#fff; background:var(--brand);
+  transition:background-color .15s,filter .15s; }
+.btn-primary:hover:not(:disabled){ filter:brightness(.92); }
+.btn-primary:disabled{ opacity:.5; cursor:not-allowed; }
+.btn-primary.is-loading{ background:var(--status-stop); }
+.btn-ghost{ display:inline-flex; align-items:center; padding:.5rem .85rem; border-radius:var(--field-radius);
+  font-size:.8125rem; font-weight:600; color:var(--text-muted); border:1px solid var(--border-c);
+  background:transparent; transition:color .15s,background-color .15s; text-decoration:none; }
+.btn-ghost:hover:not(:disabled){ color:var(--text-primary); background:var(--row-hover); }
+.btn-ghost:disabled{ opacity:.4; cursor:not-allowed; }
+
+/* Inputs + labels */
+.lbl{ display:block; font-size:.66rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase;
+  color:var(--text-faint); margin-bottom:.4rem; }
+input.field,select.field,textarea.field{ box-sizing:border-box; width:100%; background:var(--field-bg);
+  border:1px solid var(--border-c); border-radius:var(--field-radius); padding:.5rem .75rem;
+  font-size:.83rem; color:var(--text-primary); outline:none;
+  transition:border-color .15s,box-shadow .15s; }
+input.field:focus,select.field:focus,textarea.field:focus{ border-color:var(--brand);
+  box-shadow:0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent); }
+/* Select option lists: the open `<select>` popup renders the theme's
+   menu-item pairing on every theme; the native highlight derived from
+   each theme block's `color-scheme` is already theme-consistent. */
+option{ background-color:var(--card-bg); color:var(--text-muted); }
+
+/* Header (top bar) */
+.site-header{ position:relative; z-index:50; flex:none; background:var(--header-bg);
+  border-bottom:1px solid var(--border-c);
+  display:flex; align-items:center; justify-content:space-between;
+  height:3rem; padding:0 .75rem; max-width:72rem; margin:0 auto; }
+/* The MyShop wordmark: typographic Inter 600 + the fa-bag-shopping mark
+   (spec §4.5), brand-coloured icon. */
+.brand{ display:inline-flex; align-items:center; gap:.4rem; font-size:1rem; font-weight:600;
+  letter-spacing:-.01em; color:var(--text-primary); text-decoration:none; }
+.brand i{ color:var(--brand); }
+/* Header title: the storefront's current-store context label (spec
+   §4.5 — the store name rides the top bar's middle slot). */
+.header-title{ font-size:.875rem; font-weight:600; color:var(--text-primary); white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; min-width:0; }
+/* Header controls: the language switcher + the office theme select +
+   the office store switcher, side by side. */
+.header-controls{ display:inline-flex; align-items:center; gap:.5rem; }
+/* The office light/dark theme select + the office store switcher — the
+   compact, header-aligned affordance (spider7's `.theme-select` shape,
+   one shared rule). */
+.theme-select,.store-switch{ width:auto; font-size:.7rem; font-weight:600; color:var(--text-muted);
+  background:var(--field-bg); border:1px solid var(--border-c);
+  border-radius:var(--field-radius); padding:.18rem .45rem; line-height:1.2;
+  cursor:pointer; transition:color .15s,border-color .15s; }
+.theme-select:hover,.store-switch:hover{ color:var(--text-primary); border-color:var(--brand); }
+.lang-switch{ display:inline-flex; align-items:center; gap:.35rem; width:auto;
+  font-size:.7rem; font-weight:600; color:var(--text-muted);
+  background:var(--field-bg); border:1px solid var(--border-c);
+  border-radius:var(--field-radius); padding:.18rem .45rem; line-height:1.2;
+  text-decoration:none; transition:color .15s,border-color .15s; }
+.lang-switch:hover{ color:var(--text-primary); border-color:var(--brand); }
+.err-inline{ color:var(--status-stop); font-size:.72rem; font-weight:500; }
+
+/* Flash message: maps the spider7 `.banner`/`.banner-*` treatment onto
+   the status tokens. The base rule carries the success palette;
+   `.error` is the failure banner. */
+.flash-message{ display:flex; align-items:center; gap:.6rem;
+  padding:.65rem .9rem; border-radius:.75rem; border:1px solid;
+  font-size:.8125rem; font-weight:500;
+  background:var(--status-keep-bg); border-color:var(--status-keep); color:var(--status-keep); }
+.flash-message:empty{ display:none; }
+.flash-message.success{ background:var(--status-keep-bg);
+  border-color:var(--status-keep); color:var(--status-keep); }
+.flash-message.error{ background:var(--status-stop-bg);
+  border-color:var(--status-stop); color:var(--status-stop); }
+
+/* Home module launcher — the card grid pattern (spider7's
+   `.module-group` launcher, re-prefixed): 3-per-row cards under a
+   centered group title. The pattern is reused by the landing's entry
+   cards and the storefront featured-products section (ticket 09). */
+.module-group{ margin-bottom:1.5rem; }
+.group-title{ font-size:.8125rem; font-weight:800; letter-spacing:-.01em;
+  text-align:center; color:var(--text-primary); margin:0 0 .75rem; }
+.module-group .cards{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.75rem; }
+.module-card{ padding:.75rem; text-align:center; }
+.module-label{ font-size:.8125rem; font-weight:600; color:var(--text-primary); }
+a.module-card{ text-decoration:none; cursor:pointer; }
+.module-card.inactive{ opacity:.65; cursor:not-allowed; }
+@media (max-width:48rem){ .module-group .cards{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* The landing (`m=home`): the big wordmark + the two entry cards
+   (spec §4.5 — minimal: wordmark, links into the default store and the
+   office). */
+.home-landing{ max-width:40rem; margin:2.5rem auto; text-align:center; }
+.brand-wordmark{ display:inline-flex; align-items:center; gap:.6rem; font-size:2rem; font-weight:600;
+  letter-spacing:-.02em; color:var(--text-primary); }
+.brand-wordmark i{ color:var(--brand); }
+.home-lede{ color:var(--text-muted); margin:0 auto 1.5rem; }
+.home-landing .cards{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; text-align:left; }
+.home-landing .card{ padding:1rem 1.25rem; }
+.home-landing .card p{ color:var(--text-muted); }
+@media (max-width:48rem){ .home-landing .cards{ grid-template-columns:1fr; } }
+
+/* The storefront / office placeholder home screens (tickets 09 / 12
+   replace the content; the card skin stands). */
+.shop-home .card, .office-home .card{ padding:1rem 1.25rem; max-width:40rem; }
+.shop-home .card p, .office-home .card p{ color:var(--text-muted); }
+
+/* The ADR-0010 list-table region (ticket 05's `dynamic_table.rs`
+   `myshop-table*` contract — spider7's `bank-table*` family
+   re-prefixed): the sticky header is pure CSS; the scroll region owns
+   the table on the office pinned-chrome screens (ticket 12 adds the
+   layout-fill chain); the selector form is a compact filter panel.
+   Design tokens only (var(--...)). */
+.myshop-table{ background:var(--card-bg); border:1px solid var(--border-c);
+  border-radius:var(--card-radius); box-shadow:var(--card-shadow); overflow:hidden; }
+.myshop-table-grid{ width:100%; min-width:max-content; border-collapse:collapse; }
+.myshop-table-grid thead th{ position:sticky; top:0; z-index:1; background:var(--header-bg);
+  border-bottom:1px solid var(--border-c); padding:.55rem .75rem;
+  font-size:.66rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
+  color:var(--text-muted); text-align:left; }
+.myshop-table-grid tfoot td{ position:sticky; bottom:0; z-index:1;
+  background:var(--header-bg); border-top:1px solid var(--border-c);
+  padding:.45rem .75rem; text-align:left; }
+.myshop-add-btn{ width:auto; padding:.3rem .75rem; font-size:.75rem;
+  text-decoration:none; }
+.myshop-table-grid td{ padding:.5rem .75rem; font-size:.83rem; color:var(--text-primary);
+  border-bottom:1px solid var(--border-c); }
+/* Numeric-figure treatment: right-aligned tabular numerals on every
+   `.num` cell + the currency spans. */
+.myshop-table-grid th.num, .myshop-table-grid td.num{ text-align:right;
+  font-variant-numeric:tabular-nums; }
+input.num{ text-align:right; font-variant-numeric:tabular-nums; }
+span.num{ font-variant-numeric:tabular-nums; }
+/* Row-click navigation: the whole linked row is the target. */
+tr[data-href]{ cursor:pointer; }
+.myshop-row:hover td{ background:var(--row-hover); }
+/* The scroll region (ticket 12's pinned chrome stretches it; standalone
+   it just owns the overflow). */
+.myshop-table-scroll{ overflow:auto; }
+/* The chunk sentinel + end marker rows: a slim, muted status strip at
+   the bottom of the tbody. */
+.myshop-sentinel td{ padding:.5rem .75rem; color:var(--text-faint); font-size:.8125rem;
+  text-align:center; background:var(--field-bg); }
+.myshop-sentinel-end td{ background:transparent; }
+/* The in-flight chunk affordance: htmx adds `.htmx-request` to the
+   issuing sentinel for the duration of its fetch. */
+@keyframes myshop-sentinel-pulse{ 0%,100%{ opacity:1; } 50%{ opacity:.35; } }
+.myshop-sentinel.htmx-request td{ animation:myshop-sentinel-pulse 1s ease-in-out infinite; }
+/* The selector form as the grid filter panel above the table. */
+.myshop-selector{ display:grid; grid-template-columns:repeat(auto-fill, minmax(13rem,1fr));
+  gap:.6rem 1rem; padding:.75rem; background:var(--field-bg);
+  border:1px solid var(--border-c); border-radius:var(--field-radius);
+  margin-bottom:.75rem; }
+.myshop-selector:empty{ display:none; }
+.myshop-filter-group label{ display:block; margin-bottom:.3rem; font-size:.66rem;
+  font-weight:600; letter-spacing:.05em; text-transform:uppercase;
+  color:var(--text-faint); }
+.myshop-filter-group input,.myshop-filter-group select{ box-sizing:border-box;
+  width:100%; font-size:.75rem; padding:.2rem .35rem;
+  border:1px solid var(--border-c); border-radius:var(--field-radius);
+  background:var(--card-bg); color:var(--text-primary); }
+.myshop-date-triple{ display:inline-flex; gap:.25rem; width:100%; }
+.myshop-date-triple select{ flex:1; min-width:0; }
+.myshop-search-btn{ grid-column:1/-1; justify-self:end; font-size:.75rem;
+  font-weight:500; padding:.25rem .75rem; border:1px solid var(--border-c);
+  border-radius:var(--field-radius); background:var(--card-bg);
+  color:var(--text-primary); cursor:pointer; }
+.myshop-search-btn:hover{ border-color:var(--brand); }
+
+/* ===== Per-theme typography (ADR-0003: Inter/Noto-only, per-theme
+   weight/tracking tweaks) =====
+   The source themes' display faces (Syncopate / Bodoni Moda /
+   Bricolage / Fraunces / Archivo Black) are approximated within the
+   vendored Inter 400–800: body size/leading/tracking + heading
+   weight/tracking, scoped under the same `html[data-theme]` selectors. */
+html[data-theme="altura"] body{ font-size:15px; line-height:1.5; letter-spacing:-.005em; }
+html[data-theme="altura"] h1, html[data-theme="altura"] h2, html[data-theme="altura"] h3{ font-weight:500; }
+html[data-theme="altura"] h1{ letter-spacing:-.035em; }
+html[data-theme="sundial"] body{ font-size:15px; line-height:1.8; letter-spacing:.04em; }
+html[data-theme="sundial"] h1, html[data-theme="sundial"] h2, html[data-theme="sundial"] h3{ font-weight:400; letter-spacing:0; }
+html[data-theme="pepita"] body{ font-size:16px; line-height:1.6; }
+html[data-theme="pepita"] h1, html[data-theme="pepita"] h2, html[data-theme="pepita"] h3{ font-weight:500; }
+html[data-theme="hedgerow"] body{ font-size:16px; line-height:1.65; letter-spacing:.01em; }
+/* the source's light-weight serif display (Fraunces 300) — Inter's
+   lightest vendored weight is 400; the tracking stays the source's. */
+html[data-theme="hedgerow"] h1, html[data-theme="hedgerow"] h2, html[data-theme="hedgerow"] h3{ font-weight:400; letter-spacing:0; }
+html[data-theme="kinema"] body{ font-size:15px; line-height:1.7; letter-spacing:.01em; }
+html[data-theme="kinema"] h1, html[data-theme="kinema"] h2, html[data-theme="kinema"] h3{ font-weight:400; }
+html[data-theme="kinema"] h1{ letter-spacing:-.03em; }

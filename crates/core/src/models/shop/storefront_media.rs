@@ -1,7 +1,7 @@
 //! The `storefront_media` table descriptor + `StorefrontMedia` domain type —
 //! the spec §5 faithful-minimal port of the source
-//! `public.external_storefront_media` (DDL source of record:
-//! `tonkla/vendiac-website/app/src/test/resources/schema.sql`), re-typed for
+//! `public.external_storefront_media` (DDL source of record: the source
+//! app's test-resources `schema.sql`), re-typed for
 //! MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_storefront_media` columns kept (spec §5): `id`,
