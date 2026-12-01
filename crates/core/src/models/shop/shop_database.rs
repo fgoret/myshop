@@ -5,7 +5,7 @@
 //! tables. `with_site` / `connect_to` / `is_configured` / `db_name` /
 //! `map_tables` are all inherited from the base.
 //!
-//! The source (upstream) had one schema; the spec §4.3 port collapses
+//! The source app had one schema; the spec §4.3 port collapses
 //! resolution to the single local site. No views, no ignored tables.
 
 use common::database::connection::Database;

@@ -1,6 +1,6 @@
 //! The `store_products` table descriptor + `StoreProduct` domain type — the
 //! spec §5 faithful-minimal port of the source `public.external_store_products`
-//! (DDL source of record: `tonkla/<upstream>/app/src/test/resources/schema.sql`),
+//! (DDL source of record: the source app's test-resources `schema.sql`),
 //! re-typed for MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_store_products` columns kept (spec §5): `id`, `store_id`,

@@ -9,7 +9,7 @@
 //! tables) that the app's shop/office modules and the mock's
 //! `MockMyshop::generate` seed through.
 //!
-//! DDL source of record: `tonkla/<upstream>/app/src/test/resources/schema.sql`
+//! DDL source of record: the source app's test-resources `schema.sql`
 //! (read-only); the spec §5 column lists are the keep/drop authority.
 
 pub mod bigint_field;

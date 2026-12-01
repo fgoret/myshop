@@ -26,7 +26,7 @@ use common::framework::language::Language;
 use common::framework::session::Session;
 
 use crate::framework::i18n::t;
-use crate::framework::page::{render_page, Pre};
+use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
 
@@ -159,7 +159,19 @@ fn unknown_action(req: &AppRequest, action: &str) -> AppResponse {
     )
 }
 
-/// A full-page render (the module's single `render_page` call site).
+/// A full-page render (the module's single `render_page` call site):
+/// the landing chrome — wordmark + the entry links, the house
+/// [`store_context::DEFAULT_THEME`] theme, no theme select (ticket 08's
+/// per-surface shells, spec §4.5).
 fn html_page(lang: Language, title: &str, session: Option<&Session>, fragment: Pre) -> String {
-    render_page(lang, title, session, None, None, None, fragment).into_string()
+    render_page(
+        lang,
+        title,
+        session,
+        &PageShell::Landing,
+        crate::framework::store_context::DEFAULT_THEME,
+        None,
+        fragment,
+    )
+    .into_string()
 }

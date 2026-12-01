@@ -1,7 +1,7 @@
 //! The `checkout_sessions` table descriptor + `CheckoutSession` domain type
 //! — the spec §5 faithful-minimal port of the source
-//! `public.external_checkout_sessions` (DDL source of record:
-//! `tonkla/<upstream>/app/src/test/resources/schema.sql`), re-typed for
+//! `public.external_checkout_sessions` (DDL source of record: the source
+//! app's test-resources `schema.sql`), re-typed for
 //! MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_checkout_sessions` columns kept (spec §5): `id`,

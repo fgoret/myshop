@@ -9,10 +9,17 @@
 //!   [`common::framework::language::Language`] (the `mshop_lang` cookie);
 //! - [`response::AppResponse`] — the HTML/redirect/binary wire written to stdout;
 //! - [`router::Router`] — the top-level dispatch on the `m` module param;
-//! - [`page::render_page`] — the full-page HTML template (head, `.site-header`
-//!   nav + the header language switcher, `<main>` + flash hook) every view
-//!   fragment renders through (ticket 08 reshapes it into the per-surface
-//!   chrome);
+//! - [`page::render_page`] — the full-page HTML template (the pinned
+//!   head, the `.site-header` top bar with the per-surface chrome —
+//!   [`page::PageShell`]'s storefront / office / landing shapes, the
+//!   header language switcher, the office light/dark theme select + the
+//!   office head IIFE — `<main>` + flash hook) every view fragment
+//!   renders through (ticket 08 reshaped it from the spider7 copy);
+//! - [`store_context`] — the `s=` store-dimension glue the shop / office
+//!   modules share (ticket 08): the DB open, the store resolution
+//!   (slug → store, absent/unknown → the default store), the store's
+//!   pinned theme key (`theme_settings`, the `default` fallback), and
+//!   the published-store list;
 //! - [`i18n`] — the `t(lang, en, th)` string helper + the spider4
 //!   month/weekday name tables;
 //! - [`session_bag`] — the per-module session bag read/write helpers;
@@ -22,7 +29,8 @@
 //!   page / shell / 50-row chunks + the on-demand sentinel).
 //!
 //! The per-module handlers live in sibling top-level modules (`home`;
-//! `shop` and `office` land in tickets 09 / 12).
+//! `shop` and `office` carry the ticket 08 shells; their content screens
+//! land in tickets 09 / 12).
 
 pub mod dynamic_table;
 pub mod i18n;
@@ -32,3 +40,4 @@ pub mod response;
 pub mod router;
 pub mod selector;
 pub mod session_bag;
+pub mod store_context;

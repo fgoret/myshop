@@ -1,44 +1,48 @@
 //! The full-page HTML template for `app` — every page is rendered as a
-//! complete document: the pinned `<head>` (charset, viewport, title, and the
-//! local `/myshop/static/` asset links — `myshop.css`, Inter, Font
-//! Awesome, htmx, and the deferred `table-observer.js` after it (the
-//! list-table's on-demand chunk trigger); the two vendored
-//! third-party libs — htmx and Font Awesome — are each carried in both their
-//! minified and un-minified builds, and [`send_minified_libs`] picks which
-//! pair the head references off the `MYSHOP_SEND_MINIFIED_LIBS` env var —
-//! plus the synchronous
-//! inline theme IIFE), the
-//! `.site-header` top nav (the header brand — "MyShop" by default,
-//! overridable per-module; the theme
-//! `<select id="themeSelect">`; the header title or extra controls), and a
-//! `<main>` that splices the view fragment next
-//! to the `.flash-message` hook.
+//! complete document: the pinned `<head>` (charset, viewport, title, the
+//! generated PNG mark — `logo/myshop-64.png` favicon + the
+//! `og:site_name` / `og:image` metas — and the local `/myshop/static/`
+//! asset links: `myshop.css`, Inter, Noto Sans Thai, Font Awesome, htmx,
+//! and the deferred `table-observer.js` after it (the list-table's
+//! on-demand chunk trigger); the two vendored third-party libs — htmx and
+//! Font Awesome — are each carried in both their minified and un-minified
+//! builds, and [`send_minified_libs`] picks which pair the head references
+//! off the `MYSHOP_SEND_MINIFIED_LIBS` env var — plus, on office pages
+//! only, the synchronous inline office theme IIFE), the `.site-header`
+//! top bar (the MyShop wordmark — Inter 600 + the `fa-bag-shopping` mark,
+//! spec §4.5; the storefront's store-name context label; the header
+//! controls: the extra control — the office store switcher — before the
+//! language switcher, and the office light/dark theme `<select
+//! id="themeSelect">` on office pages), and a `<main>` that splices the
+//! view fragment next to the `.flash-message` hook.
 //!
 //! Copied from spider7's `crates/app/src/framework/page.rs` (myshop-port
 //! ticket 05), re-prefixed (`/myshop/static/` assets, `MYSHOP_*` env,
-//! "MyShop" brand). Dropped from the spider7 copy, per spec §4.5:
-//! the password eye-toggle and the bank/fo sidebar-accordion head
-//! scripts (their targets — the login form and the module sub-navs —
-//! are bank/fo chrome myshop does not carry; ticket 08 re-adds what the
-//! shop/office surfaces need), and the header's session user name +
-//! logout link (no auth, spec §3.3). Ticket 08 reshapes this shell into
-//! the per-surface chrome (storefront / office / landing).
+//! "MyShop" brand) and reshaped in ticket 08 into the per-surface chrome
+//! (spec §4.5): the spider7 8-slug visitor theme select + IIFE becomes the
+//! two-surface model —
+//! - **storefront** (`[PageShell::Storefront]`): the store's pinned theme
+//!   arrives server-rendered as the `<html data-theme>` attribute (the
+//!   `theme_settings` lookup, resolved by the shop module); no theme
+//!   select, no IIFE, no `localStorage` write — the office preference
+//!   cannot leak into the storefront;
+//! - **office** (`[PageShell::Office]`): light/dark select,
+//!   `localStorage` persistence + pre-paint application via the
+//!   spider7-mechanism IIFE ([`OFFICE_THEME_SCRIPT`]), the store switcher
+//!   as the `header_extra` slot;
+//! - **landing** (`[PageShell::Landing]`): wordmark + the entry links
+//!   (the content fragment), the house `default` theme, no select.
 //!
 //! The flash hook reads the session's flash message under the pinned tag
 //! [`FLASH_TAG`] (`"flash"`) — the shop/office `do_*` POST actions set
 //! their messages on this same tag.
 //!
-//! The theme is client-side only: the choice persists in the
-//! browser's `localStorage` under the key `"theme"` and applies `data-theme`
-//! and the `.dark` family class before first paint — the head IIFE is the
-//! deliberate exception to the "HTMX-only JS" standing preference.
-//!
-//! The language is request-driven: the `mshop_lang` cookie parses
-//! to [`AppRequest`]'s `lang`, which `render_page` renders into `<html lang>`
+//! The language is request-driven: the `mshop_lang` cookie parses to
+//! [`AppRequest`]'s `lang`, which `render_page` renders into `<html lang>`
 //! and the header's language switcher, and which every view label passes
-//! through the framework [`t`] helper. The switcher toggles the cookie on the
-//! server (the home controller's `a=switch_lang`) and bounces back to the
-//! referring page.
+//! through the framework [`t`] helper. The switcher toggles the cookie on
+//! the server (the home controller's `a=switch_lang`) and bounces back to
+//! the referring page.
 
 use common::framework::language::Language;
 use common::framework::session::Session;
@@ -52,10 +56,10 @@ pub type Pre = maud::Markup;
 
 /// Concatenate render fragments into one [`Pre`] (bank 02): maud 0.27's
 /// `Markup` is `PreEscaped<String>` and carries no `FromIterator`, so the
-/// list screens (the ADR-0010 50-row chunks) build their row
-/// fragments per-item and join them here. The join lands ahead of the
-/// list screens (tickets 09 / 13), so the bin-target dead-code lint is
-/// allowed until then.
+/// list screens (the ADR-0010 50-row chunks) build their row fragments
+/// per-item and join them here.
+// The join lands ahead of the list screens (tickets 09 / 12), so the
+// bin-target dead-code lint is allowed until then.
 #[allow(dead_code)]
 pub fn join<I>(items: I) -> Pre
 where
@@ -74,68 +78,114 @@ pub const FLASH_TAG: &str = "flash";
 /// language's opposite) and splices the whole href as `maud::PreEscaped`.
 pub const SWITCH_LANG_HREF: &str = "?m=home&c=home&a=switch_lang";
 
-/// The synchronous inline theme script (ticket 05), ported from the
-/// dboards2026 `mgr-board.html` IIFE with the chart re-render hook dropped
-/// (no myshop charts yet — marked at the drop point inside the script).
+/// The office light/dark theme script (ticket 08; the spider7-mechanism
+/// head IIFE reshaped for the two-surface model, spec §4.6):
 ///
-/// It must stay a synchronous `<head>` script: applying
-/// `document.documentElement.dataset.theme` + the `.dark` family class
-/// **before first paint** is what kills the light→dark flash, and the
-/// `localStorage` read of the stored slug needs no DOM. The select's initial
-/// `value` is set by this script from the resolved slug (no server-rendered
-/// `selected` — the CGI process can't know the browser's storage).
-pub const THEME_SCRIPT: &str = r##"
+/// - **pre-paint resolution** — a synchronous `<head>` script applies the
+///   stored office preference (`localStorage` key `"theme"`, `default` /
+///   `dark`) to `document.documentElement` **before first paint** (the
+///   `data-theme` attribute + the `.dark` family class), so the
+///   light→dark flash is killed; on a first visit (no stored value) the
+///   system colour preference decides (`dark` when the OS asks for dark,
+///   else `default`) — spider7's IIFE fallback, adapted to the two
+///   office slugs; the server-rendered attribute (`default`) stays the
+///   no-JS baseline.
+/// - **select persistence** — the `<select id="themeSelect">` (body,
+///   parsed after this head script runs) is wired on DOM-ready: its
+///   `value` syncs from the resolved slug (no server-rendered
+///   `selected` — the CGI process can't know the browser's storage), and
+///   a change re-applies + persists.
+/// - **store switcher wiring** — the office header's `<select
+///   id="storeSwitch">` (the `header_extra` slot, spec §3.2) navigates to
+///   `?m=office&c=home&s=<slug>` on change.
+///
+/// Storefront and landing pages carry no IIFE at all: the store's pinned
+/// theme is the server-rendered `data-theme` attribute, and nothing on
+/// those surfaces reads or writes the `"theme"` `localStorage` key — the
+/// office light/dark preference cannot leak into the storefront (the
+/// ADR-0001 two-surface model).
+pub const OFFICE_THEME_SCRIPT: &str = r##"
 (function () {
   var KEY = "theme";
-  var SLUGS = ["std-light", "std-dark", "nordic-chill", "earthy-botanical",
-    "deep-ocean", "neo-brutalist", "monochrome-slate", "sunset-copper"];
-  // Dark family — these get the .dark class (the family flag chart
-  // palettes will key off, when charts land).
-  var DARK_SLUGS = { "std-dark": 1, "nordic-chill": 1, "deep-ocean": 1,
-    "monochrome-slate": 1, "sunset-copper": 1 };
-  function applyTheme(slug) {
+  var SLUGS = ["default", "dark"];
+  function apply(slug) {
     document.documentElement.dataset.theme = slug;
-    document.documentElement.classList.toggle("dark", !!DARK_SLUGS[slug]);
+    document.documentElement.classList.toggle("dark", slug === "dark");
   }
 
-  // Resolve the slug to apply on load: legacy "light"/"dark" values map to
-  // the standards; a valid stored slug wins; otherwise fall back to the
-  // system colour preference (first-visit default).
+  // Pre-paint: the stored office preference wins; on a first visit the
+  // system colour preference decides (spider7's IIFE fallback, the two
+  // office slugs); the server-rendered attribute ("default") is the no-JS
+  // baseline this pre-paint step overrides.
   var saved = localStorage.getItem(KEY);
   var slug;
-  if (saved === "light") slug = "std-light";
-  else if (saved === "dark") slug = "std-dark";
-  else if (SLUGS.indexOf(saved) !== -1) slug = saved;
+  if (SLUGS.indexOf(saved) !== -1) slug = saved;
   else {
-    var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    slug = prefersDark ? "std-dark" : "std-light";
+    var prefersDark = window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    slug = prefersDark ? "dark" : "default";
   }
-  applyTheme(slug);
+  apply(slug);
 
-  // The select lives in <body>: this IIFE runs in <head> (pre-paint), where
-  // it is not parsed yet, so wire it on DOM-ready — the reference wires it
-  // at end-of-body, where immediate wiring works. Syncs select.value from
-  // the resolved slug (no server-rendered `selected`).
-  function wireSelect() {
+  // The selects live in <body>: this IIFE runs in <head> (pre-paint),
+  // where they are not parsed yet, so wire them on DOM-ready.
+  function wire() {
     var select = document.getElementById("themeSelect");
-    if (!select) return;
-    select.value = slug;
-    select.addEventListener("change", function () {
-      var next = select.value;
-      if (SLUGS.indexOf(next) === -1) return;
-      applyTheme(next);
-      localStorage.setItem(KEY, next);
-      // Chart re-render hook dropped here: the reference re-invoked four
-      // per-chart renderers on theme change; myshop has no charts yet.
-    });
+    if (select) {
+      select.value = slug;
+      select.addEventListener("change", function () {
+        var next = select.value;
+        if (SLUGS.indexOf(next) === -1) return;
+        apply(next);
+        localStorage.setItem(KEY, next);
+      });
+    }
+    var sw = document.getElementById("storeSwitch");
+    if (sw) {
+      sw.addEventListener("change", function () {
+        location.search = "?m=office&c=home&s=" + encodeURIComponent(sw.value);
+      });
+    }
   }
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", wireSelect);
+    document.addEventListener("DOMContentLoaded", wire);
   } else {
-    wireSelect();
+    wire();
   }
 })();
 "##;
+
+/// The surface chrome the shell renders (spec §4.5, ticket 08):
+///
+/// - [`PageShell::Storefront`] — the MyShop wordmark, the **store name as
+///   the current-context label** (`div.header-title`), the `en`/`th`
+///   switcher; **no theme select** — the store's pinned theme arrives
+///   server-rendered as the `<html data-theme>` attribute (ADR-0001).
+/// - [`PageShell::Office`] — the wordmark, the **light/dark theme select**
+///   (`localStorage`, the [`OFFICE_THEME_SCRIPT`] IIFE, spec §4.6), the
+///   `en`/`th` switcher, and the store switcher as the `header_extra`
+///   slot (spec §3.2; the office controller builds it from the published
+///   stores).
+/// - [`PageShell::Landing`] — the wordmark + the entry links (the content
+///   fragment), the house `default` theme, no select.
+pub enum PageShell<'a> {
+    /// The storefront surface; `store_name` is the resolved store's
+    /// `store_name` (the no-DB / no-store degrade is the module's
+    /// localized placeholder label).
+    Storefront { store_name: &'a str },
+    /// The office surface.
+    Office,
+    /// The landing surface.
+    Landing,
+}
+
+impl PageShell<'_> {
+    /// The office surface is the only one that carries the theme select +
+    /// the head IIFE (spec §4.6).
+    pub fn is_office(&self) -> bool {
+        matches!(self, Self::Office)
+    }
+}
 
 /// Render a full HTML document around a view fragment.
 ///
@@ -149,56 +199,29 @@ pub const THEME_SCRIPT: &str = r##"
 /// switcher chip links to `a=switch_lang&lang=<target>` where `<target>`
 /// is the current language's opposite.
 ///
+/// `shell` selects the surface chrome (see [`PageShell`]); `theme` is the
+/// resolved theme key rendered as the `<html data-theme>` attribute — the
+/// storefront passes the store's `theme_settings` key (the `default`
+/// fallback when the store has no settings row, spec §4.6), the office
+/// passes `default` (the IIFE may override to `dark` pre-paint from
+/// `localStorage`), the landing passes `default`.
+///
 /// `header_extra`: an optional extra control rendered inside
-/// `.header-controls` **before** the language switcher (the office layout's
-/// store switcher rides the site top bar there; the landing passes `None`).
-///
-/// `brand`: an optional override of the top-left header brand text.
-/// `None` keeps the product name "MyShop"; a surface may pass its
-/// localized module name so the header identifies the surface in use.
-/// The brand div's markup shape is unchanged (`div class="brand"`).
-///
-/// `header_title`: an optional replacement for the header's middle slot.
-/// `Some(t)` renders `div class="header-title"` carrying `t` — the
-/// screen's existing localized `title` string; `None` leaves the slot
-/// empty (myshop has no session user name + logout link — no auth,
-/// spec §3.3).
-///
-/// The env var name (the app's standing `MYSHOP_*_ENV` const pattern).
-const SEND_MINIFIED_LIBS_ENV: &str = "MYSHOP_SEND_MINIFIED_LIBS";
-
-/// The `MYSHOP_SEND_MINIFIED_LIBS` toggle (web-port 14): exactly `"1"`
-/// serves the minified builds of the two vendored third-party libs (htmx
-/// `htmx.min.js` + Font Awesome `all.min.css`); absent / empty / any other
-/// value serves the un-minified pair (`htmx.js` + `all.css`) — the default,
-/// so production keeps minified via Apache's `SetEnv
-/// MYSHOP_SEND_MINIFIED_LIBS 1` (no Apache conf lives in the repo). Read at
-/// the point of use inside [`render_page`] (the single asset-emission site).
-fn send_minified_libs() -> bool {
-    std::env::var(SEND_MINIFIED_LIBS_ENV)
-        .map(|v| v == "1")
-        .unwrap_or(false)
-}
-
-/// The two vendored third-party lib refs (web-port 14): the head's htmx
-/// `<script>` and the Font Awesome `<link>` carry the minified or the
-/// un-minified build off [`send_minified_libs`] — no argument, so every
-/// call site (login, launcher, bank screens, 404) respects the var
-/// automatically; the choice belongs to the template.
-///
-/// The caller finishes with `.into_string()` into `AppResponse::html(…)`.
+/// `.header-controls` **before** the language switcher (the office's
+/// store switcher rides the site top bar there; the storefront and the
+/// landing pass `None`).
 pub fn render_page(
     lang: Language,
     title: &str,
     session: Option<&Session>,
+    shell: &PageShell<'_>,
+    theme: &str,
     header_extra: Option<Pre>,
-    brand: Option<&str>,
-    header_title: Option<&str>,
     content: Pre,
 ) -> Pre {
-    // Web-port 14: one decision point, the two asset refs off it — both
-    // builds are vendored, so only the filename varies (the FA webfonts
-    // are shared by both css variants and never swap).
+    // One decision point, the two asset refs off it — both builds are
+    // vendored, so only the filename varies (the FA webfonts are shared
+    // by both css variants and never swap).
     let minified = send_minified_libs();
     let fa_css = if minified {
         "/myshop/static/fontawesome/css/all.min.css"
@@ -211,91 +234,94 @@ pub fn render_page(
         "/myshop/static/htmx.js"
     };
     let flash = session.and_then(|s| s.get_flash_message(FLASH_TAG));
-    // `<html lang>` follows the request's language; any client-side i18n
-    // (the theme select labels' document `lang` reads) keys off it.
+    // `<html lang>` follows the request's language; the `<html
+    // data-theme>` is the resolved theme key (spec §4.6).
     let html_lang = lang.code();
     // The switcher chip's target = the current language's opposite: an
-    // English page offers "TH" (href `&lang=th`) and a Thai page offers "EN".
+    // English page offers "TH" (href `&lang=th`) and a Thai page offers
+    // "EN".
     let target = Language::switcher(lang);
     let switch_href = format!("{SWITCH_LANG_HREF}&lang={}", target.code());
     html! {
         (maud::DOCTYPE)
-        html lang=(html_lang) {
+        html lang=(html_lang) data-theme=(theme) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1.0";
                 title { (title) }
+                // The generated PNG mark (ticket 08, spec §4.7): the
+                // favicon + the og image; `og:site_name` is the product
+                // brand (zero source-branding strings, spec §1).
+                link rel="icon" type="image/png" href="/myshop/static/logo/myshop-64.png";
+                meta property="og:site_name" content="MyShop";
+                meta property="og:image" content="/myshop/static/logo/myshop-512.png";
                 link rel="stylesheet" href="/myshop/static/css/myshop.css";
                 link rel="stylesheet" href="/myshop/static/fonts/inter.css";
-                // Noto Sans Thai (ticket 13) — the Thai-only @font-face subset;
-                // the base stack in myshop.css lists it after Inter.
+                // Noto Sans Thai — the Thai-only @font-face subset; the
+                // base stack in myshop.css lists it after Inter.
                 link rel="stylesheet" href="/myshop/static/fonts/noto-thai.css";
-                // Web-port 14: the FA css variant off MYSHOP_SEND_MINIFIED_LIBS
-                // (`all.min.css` when exactly "1", the un-minified `all.css`
-                // otherwise — the webfonts are shared by both).
+                // The FA css variant off MYSHOP_SEND_MINIFIED_LIBS
+                // (`all.min.css` when exactly "1", the un-minified
+                // `all.css` otherwise — the webfonts are shared by both).
                 link rel="stylesheet" href=(maud::PreEscaped(fa_css));
-                // Synchronous inline theme IIFE (ticket 05) — must run before
-                // first paint, hence a plain (non-deferred) script in head.
-                script { (maud::PreEscaped(THEME_SCRIPT)) }
-                // Web-port 14: the htmx build off MYSHOP_SEND_MINIFIED_LIBS
+                // The office theme IIFE — office pages only (spec §4.6):
+                // synchronous, before first paint; the storefront /
+                // landing carry no IIFE, so the office preference cannot
+                // leak into the store theme.
+                @if shell.is_office() {
+                    script { (maud::PreEscaped(OFFICE_THEME_SCRIPT)) }
+                }
+                // The htmx build off MYSHOP_SEND_MINIFIED_LIBS
                 // (`htmx.min.js` when exactly "1", `htmx.js` otherwise).
                 script src=(maud::PreEscaped(htmx_js)) defer {}
-                // The list-table's on-demand chunk trigger (the ADR-0010
-                // 2026-11-24 amendment) — deferred after htmx (document
-                // order): it dispatches the sentinel's
-                // `hx-trigger="intersect"` event on scroll proximity. A
-                // no-op off list screens.
+                // The list-table's on-demand chunk trigger — deferred
+                // after htmx (document order): it dispatches the
+                // sentinel's `hx-trigger="intersect"` event on scroll
+                // proximity. A no-op off list screens.
                 script src="/myshop/static/table-observer.js" defer {}
             }
             body {
                 header class="site-header" {
-                    div class="brand" { (brand.unwrap_or("MyShop")) }
-                    // `@if` is maud 0.27's control-flow spelling: a bare `if`
-                    // emits a soft "should this be @if?" diagnostic whose
-                    // stable-codegen `core::compile_error!` is shadowed by
-                    // this workspace's `core` crate (E0433).
-                    // The header title replaces the header's middle slot;
-                    // `None` keeps the middle slot empty (the session user
-                    // name + logout link are bank/fo login chrome myshop
-                    // does not carry — spec §3.3, no auth).
-                    @if let Some(t) = header_title {
-                        div class="header-title" { (t) }
+                    // The MyShop wordmark: Inter 600 + the fa-bag-shopping
+                    // mark (spec §4.5) — the same brand on every surface.
+                    div class="brand" {
+                        i class="fa-solid fa-bag-shopping" {};
+                        "MyShop"
                     }
-                    // Header controls (ticket 13): the language switcher chip
-                    // (toggles the `mshop_lang` cookie on `a=switch_lang`, then
-                    // bounces to the referring page) sits beside the theme
-                    // selector — both work pre-login and post-login, since
-                    // this header renders on every page.
+                    // The storefront's middle slot: the current store's
+                    // name as the context label (spec §4.5). `@if` is
+                    // maud 0.27's control-flow spelling (the workspace
+                    // `core` crate shadows the diagnostic's
+                    // `core::compile_error!`).
+                    @if let PageShell::Storefront { store_name } = shell {
+                        div class="header-title" { (store_name) }
+                    }
+                    // Header controls: the extra control (the office store
+                    // switcher) before the language switcher; the office
+                    // light/dark theme select after it.
                     div class="header-controls" {
-                        // Bank 30: the bank layout's company-kind switcher
-                        // (absent on non-bank pages — home / the bank 404
-                        // pass `None`) renders here, before the language
-                        // switcher, styled as `.theme-select`.
-                        @if let Some(extra) = header_extra {
+                        @if let Some(extra) = &header_extra {
                             (extra)
                         }
                         // The chip shows the language to switch TO (the
-                        // current language's opposite), so an English page
-                        // offers "TH" and a Thai page offers "EN".
+                        // current language's opposite), so an English
+                        // page offers "TH" and a Thai page offers "EN".
                         a class="lang-switch"
                            href=(maud::PreEscaped(switch_href.as_str()))
                            aria-label=(t(lang, "Change language", "เปลี่ยนภาษา")) {
                             i class="fa-solid fa-language" {};
                             (target.cde())
                         }
-                        // Theme selector (ticket 05) — the 8 dboards reference
-                        // options, in the reference's order; labels localized
-                        // (ticket 13); the head IIFE sets its `value` from the
-                        // resolved slug on load.
-                        select id="themeSelect" class="theme-select" aria-label=(t(lang, "Theme", "ธีม")) {
-                            option value="std-light" { (t(lang, "Standard Light", "มาตรฐาน (สว่าง)")) }
-                            option value="std-dark" { (t(lang, "Standard Dark", "มาตรฐาน (มืด)")) }
-                            option value="nordic-chill" { (t(lang, "Nordic Chill", "นอร์ดิก ชิลล์")) }
-                            option value="earthy-botanical" { (t(lang, "Earthy Botanical", "เอิร์ธตี้ บอทานิคอล")) }
-                            option value="deep-ocean" { (t(lang, "Deep Ocean", "มหาสมุทรลึก")) }
-                            option value="neo-brutalist" { (t(lang, "Neo-Brutalist / Pop", "นีโอ-บรูทัลลิสต์ / โปป")) }
-                            option value="monochrome-slate" { (t(lang, "Monochrome Slate", "โมโนโครม")) }
-                            option value="sunset-copper" { (t(lang, "Sunset Copper", "ซันเซ็ต คอปเปอร์")) }
+                        // The office light/dark theme select (spec §4.6)
+                        // — the head IIFE sets its `value` from the
+                        // resolved slug on load (no server-rendered
+                        // `selected`).
+                        @if shell.is_office() {
+                            select id="themeSelect" class="theme-select"
+                                   aria-label=(t(lang, "Theme", "ธีม")) {
+                                option value="default" { (t(lang, "Light", "สว่าง")) }
+                                option value="dark" { (t(lang, "Dark", "มืด")) }
+                            }
                         }
                     }
                 }
@@ -306,6 +332,23 @@ pub fn render_page(
             }
         }
     }
+}
+
+/// The env var name (the app's standing `MYSHOP_*_ENV` const pattern).
+const SEND_MINIFIED_LIBS_ENV: &str = "MYSHOP_SEND_MINIFIED_LIBS";
+
+/// The `MYSHOP_SEND_MINIFIED_LIBS` toggle: exactly `"1"` serves the
+/// minified builds of the two vendored third-party libs (htmx
+/// `htmx.min.js` + Font Awesome `all.min.css`); absent / empty / any
+/// other value serves the un-minified pair (`htmx.js` + `all.css`) —
+/// the default, so production keeps minified via Apache's `SetEnv
+/// MYSHOP_SEND_MINIFIED_LIBS 1` (no Apache conf lives in the repo). Read
+/// at the point of use inside [`render_page`] (the single
+/// asset-emission site).
+fn send_minified_libs() -> bool {
+    std::env::var(SEND_MINIFIED_LIBS_ENV)
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -344,22 +387,36 @@ mod tests {
     }
 
     #[test]
-    fn render_page_without_session_emits_document_and_assets_but_no_user_nav() {
-        let html =
-            render_page(Language::En, "Home", None, None, None, None, fragment()).into_string();
-        // Document skeleton.
-        assert!(html.starts_with("<!DOCTYPE html>"), "doctype: {html}");
-        // Ticket 13: `<html lang>` reflects the request's language (en here),
-        // and the header carries the language switcher chip — an English page
-        // offers the *opposite* language ("TH") via `a=switch_lang&lang=th`.
-        assert!(html.contains(r#"<html lang="en">"#), "html lang=en: {html}");
+    fn landing_render_pins_the_document_head_assets_and_wordmark() {
+        let html = render_page(
+            Language::En,
+            "Home",
+            None,
+            &PageShell::Landing,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
+        // Document skeleton: the server-set `data-theme` + `<html lang>`.
         assert!(
-            html.contains(r##"href="?m=home&c=home&a=switch_lang&lang=th""##),
-            "the en page's switcher offers th: {html}"
+            html.starts_with("<!DOCTYPE html><html lang=\"en\" data-theme=\"default\">"),
+            "doctype + html attrs: {html}"
+        );
+        // The generated mark: favicon + the og metas (spec §4.7).
+        assert!(
+            html.contains(
+                r#"rel="icon" type="image/png" href="/myshop/static/logo/myshop-64.png""#
+            ),
+            "favicon: {html}"
         );
         assert!(
-            html.contains(r#"</i>TH</a>"#),
-            "the switcher chip shows the target TH: {html}"
+            html.contains(r#"property="og:site_name" content="MyShop""#),
+            "og:site_name: {html}"
+        );
+        assert!(
+            html.contains(r#"property="og:image" content="/myshop/static/logo/myshop-512.png""#),
+            "og:image: {html}"
         );
         assert!(
             html.contains(r#"<meta charset="utf-8">"#),
@@ -372,60 +429,40 @@ mod tests {
             "viewport: {html}"
         );
         assert!(html.contains(r#"<title>Home</title>"#), "title: {html}");
-        // The four local asset links.
+        // The local asset links.
+        for asset in [
+            r#"href="/myshop/static/css/myshop.css""#,
+            r#"href="/myshop/static/fonts/inter.css""#,
+            r#"href="/myshop/static/fonts/noto-thai.css""#,
+            r#"href="/myshop/static/fontawesome/css/all.css""#,
+            r#"src="/myshop/static/htmx.js" defer"#,
+            r#"src="/myshop/static/table-observer.js" defer"#,
+        ] {
+            assert!(html.contains(asset), "asset {asset}: {html}");
+        }
+        // The header's MyShop wordmark: Inter 600 + the bag mark (spec
+        // §4.5).
         assert!(
-            html.contains(r#"href="/myshop/static/css/myshop.css""#),
-            "myshop.css: {html}"
+            html.contains(r#"class="site-header""#)
+                && html.contains("fa-bag-shopping")
+                && html.contains(">MyShop</div>"),
+            "wordmark: {html}"
+        );
+        // Landing chrome: no theme select, no office IIFE.
+        assert!(!html.contains("themeSelect"), "no theme select: {html}");
+        assert!(
+            !html.contains("var SLUGS = [\"default\", \"dark\"];"),
+            "no IIFE: {html}"
+        );
+        // The language switcher: an English page offers the opposite
+        // language ("TH").
+        assert!(
+            html.contains(r##"href="?m=home&c=home&a=switch_lang&lang=th""##),
+            "the en page's switcher offers th: {html}"
         );
         assert!(
-            html.contains(r#"href="/myshop/static/fonts/inter.css""#),
-            "inter.css: {html}"
-        );
-        assert!(
-            html.contains(r#"href="/myshop/static/fonts/noto-thai.css""#),
-            "noto-thai.css: {html}"
-        );
-        // Web-port 14: with `MYSHOP_SEND_MINIFIED_LIBS` unset in the test
-        // process the default is the un-minified pair — htmx `htmx.js` + the
-        // FA `all.css` (the min twins are absent from this render).
-        assert!(
-            html.contains(r#"href="/myshop/static/fontawesome/css/all.css""#),
-            "fontawesome (un-minified default): {html}"
-        );
-        assert!(
-            !html.contains("all.min.css"),
-            "the minified FA css must not be served by default: {html}"
-        );
-        assert!(
-            html.contains(r#"src="/myshop/static/htmx.js" defer"#),
-            "htmx (deferred): {html}"
-        );
-        assert!(
-            !html.contains("htmx.min.js"),
-            "the minified htmx must not be served by default: {html}"
-        );
-        // Bank 27: the on-demand chunk trigger script, deferred after htmx.
-        assert!(
-            html.contains(r#"src="/myshop/static/table-observer.js" defer"#),
-            "table-observer.js (deferred, after htmx): {html}"
-        );
-        // Header + brand, flash hook, fragment.
-        assert!(
-            html.contains(r#"class="site-header""#),
-            "site-header: {html}"
-        );
-        assert!(html.contains("MyShop"), "brand: {html}");
-        assert!(
-            html.contains(r#"<select id="themeSelect" class="theme-select" aria-label="Theme">"#),
-            "theme select: {html}"
-        );
-        assert!(
-            html.contains(r##"<option value="std-dark">Standard Dark</option>"##),
-            "theme option slugs: {html}"
-        );
-        assert!(
-            html.contains(r#"var KEY = "theme";"#) && html.contains("localStorage.getItem(KEY)"),
-            "theme IIFE marker: {html}"
+            html.contains(r#"</i>TH</a>"#),
+            "the switcher chip shows the target TH: {html}"
         );
         // The flash hook + fragment.
         assert!(
@@ -433,32 +470,104 @@ mod tests {
             "flash hook: {html}"
         );
         assert!(html.contains("fragment body"), "fragment: {html}");
-        // No session: no user name, no logout link.
+    }
+
+    #[test]
+    fn the_storefront_shell_carries_the_store_name_and_no_theme_select() {
+        let html = render_page(
+            Language::En,
+            "Store",
+            None,
+            &PageShell::Storefront {
+                store_name: "Altura Home Goods",
+            },
+            "altura",
+            None,
+            fragment(),
+        )
+        .into_string();
+        // The store's pinned theme is the server-rendered attribute
+        // (ADR-0001).
         assert!(
-            !html.contains("Test User"),
-            "user name must be absent: {html}"
+            html.contains(r#"<html lang="en" data-theme="altura">"#),
+            "the store theme attribute: {html}"
         );
+        // The store name rides the header's middle slot as the context
+        // label (spec §4.5).
         assert!(
-            !html.contains("do_logout"),
-            "logout link must be absent: {html}"
+            html.contains(r#"<div class="header-title">Altura Home Goods</div>"#),
+            "the store context label: {html}"
+        );
+        // No theme select and no IIFE: the office preference cannot leak
+        // into the storefront (no `localStorage` read/write on the wire).
+        assert!(!html.contains("themeSelect"), "no theme select: {html}");
+        assert!(
+            !html.contains("localStorage.getItem(KEY)"),
+            "no IIFE: {html}"
         );
     }
 
-    /// Bank 30: a `header_extra` fragment renders inside
-    /// `.header-controls` **before** the language switcher; `None` renders
-    /// nothing (no stray control on the non-bank pages that pass it).
+    #[test]
+    fn the_office_shell_carries_the_light_dark_select_and_the_iife() {
+        let html = render_page(
+            Language::En,
+            "Office",
+            None,
+            &PageShell::Office,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
+        // The office ships the light theme server-side; the IIFE may
+        // override it to `dark` pre-paint from localStorage.
+        assert!(
+            html.contains(r#"<html lang="en" data-theme="default">"#),
+            "the office default attribute: {html}"
+        );
+        assert!(
+            html.contains(r#"<select id="themeSelect" class="theme-select" aria-label="Theme">"#),
+            "the office theme select: {html}"
+        );
+        assert!(
+            html.contains(r##"<option value="default">Light</option>"##),
+            "the light option: {html}"
+        );
+        assert!(
+            html.contains(r##"<option value="dark">Dark</option>"##),
+            "the dark option: {html}"
+        );
+        // The synchronous head IIFE (the spider7 mechanism, office-only):
+        // pre-paint application, the first-visit system-preference
+        // fallback, the select/store-switcher wiring.
+        assert!(
+            html.contains(r#"var KEY = "theme";"#)
+                && html.contains("localStorage.getItem(KEY)")
+                && html.contains("localStorage.setItem(KEY, next)")
+                && html.contains("matchMedia(\"(prefers-color-scheme: dark)\").matches"),
+            "the IIFE markers: {html}"
+        );
+        // No storefront context label on the office.
+        assert!(!html.contains("header-title"), "no store label: {html}");
+    }
+
+    /// The `header_extra` fragment renders inside `.header-controls`
+    /// **before** the language switcher (the office store switcher's slot);
+    /// `None` renders nothing.
     #[test]
     fn render_page_header_extra_sits_before_the_lang_switch_in_the_header_controls() {
         let extra = html! {
-            span class="header-extra-pin" { "extra-control" }
+            select id="storeSwitch" class="store-switch" aria-label="Store" {
+                option value="altura" { "Altura" }
+            }
         };
         let html = render_page(
             Language::En,
-            "Home",
+            "Office",
             None,
+            &PageShell::Office,
+            "default",
             Some(extra.clone()),
-            None,
-            None,
             fragment(),
         )
         .into_string();
@@ -471,116 +580,54 @@ mod tests {
             .expect("header-controls close");
         let controls = &html[controls_start..controls_start + controls_end];
         assert!(
-            controls.contains("extra-control"),
+            controls.contains("storeSwitch"),
             "extra inside controls: {controls}"
         );
         // … and it precedes the language switcher chip.
         assert!(
-            controls.find("header-extra-pin").expect("extra")
+            controls.find("storeSwitch").expect("extra")
                 < controls
                     .find(r#"class="lang-switch""#)
                     .expect("lang-switch"),
             "the extra precedes the lang switch: {controls}"
         );
         // `None` leaves no extra control.
-        let html_none =
-            render_page(Language::En, "Home", None, None, None, None, fragment()).into_string();
-        assert!(
-            !html_none.contains("extra-control"),
-            "no extra: {html_none}"
-        );
-    }
-
-    /// Bank 33: a `brand` override replaces the product name as the header
-    /// brand text; the div's shape is unchanged (`div class="brand"`).
-    /// `None` keeps "MyShop".
-    #[test]
-    fn render_page_brand_override_replaces_the_product_name() {
-        let html = render_page(
+        let html_none = render_page(
             Language::En,
-            "Home",
+            "Office",
             None,
-            None,
-            Some("Bank"),
+            &PageShell::Office,
+            "default",
             None,
             fragment(),
         )
         .into_string();
         assert!(
-            html.contains(r#"<div class="brand">Bank</div>"#),
-            "the module-name brand: {html}"
-        );
-        assert!(
-            !html.contains(r#"<div class="brand">MyShop</div>"#),
-            "no product brand when overridden: {html}"
-        );
-        let html_default =
-            render_page(Language::En, "Home", None, None, None, None, fragment()).into_string();
-        assert!(
-            html_default.contains(r#"<div class="brand">MyShop</div>"#),
-            "the default brand: {html_default}"
+            !html_none.contains(r#"id="storeSwitch""#),
+            "no extra select: {html_none}"
         );
     }
 
-    /// The `header_title` replaces the header's middle slot — the
-    /// session user name + logout link are **absent from the markup
-    /// entirely** (myshop has no auth chrome, spec §3.3; even with a
-    /// session present). `None` leaves the middle slot empty.
-    #[test]
-    fn render_page_header_title_replaces_the_nav_links_slot() {
-        let s = session_with_flash(false);
-        let html = render_page(
-            Language::En,
-            "Home",
-            Some(&s),
-            None,
-            None,
-            Some("Report Title"),
-            fragment(),
-        )
-        .into_string();
-        assert!(
-            html.contains(r#"<div class="header-title">Report Title</div>"#),
-            "the header title: {html}"
-        );
-        // The negative side: no user span, no logout link, no nav-links.
-        assert!(!html.contains("nav-links"), "no nav-links: {html}");
-        assert!(!html.contains(r#"class="user""#), "no user span: {html}");
-        assert!(!html.contains("do_logout"), "no logout link: {html}");
-        // `None` leaves the middle slot empty, session or not.
-        let html_default =
-            render_page(Language::En, "Home", Some(&s), None, None, None, fragment()).into_string();
-        assert!(
-            !html_default.contains("nav-links"),
-            "no nav-links: {html_default}"
-        );
-        assert!(
-            !html_default.contains("Test User"),
-            "no user name: {html_default}"
-        );
-    }
-
-    /// Spec §3.3 — no auth: a session-bearing page carries the flash hook
-    /// but no user name and no logout link in the header.
-    #[test]
-    fn render_page_with_session_carries_no_user_name_or_logout_chrome() {
-        let s = session_with_flash(false);
-        let html =
-            render_page(Language::En, "Home", Some(&s), None, None, None, fragment()).into_string();
-        assert!(!html.contains("Test User"), "user name absent: {html}");
-        assert!(!html.contains("do_logout"), "logout link absent: {html}");
-    }
-
-    /// Ticket 13: a Thai request renders `<html lang="th">`, the switcher chip
-    /// offers the opposite language ("EN", `&lang=en`), and the header's
-    /// chrome labels localize (logout title, theme `aria-label` + option).
+    /// A Thai request renders `<html lang="th">`, the switcher chip offers
+    /// the opposite language ("EN", `&lang=en`), and the header's chrome
+    /// labels localize (the office theme select's `aria-label` + options).
     #[test]
     fn render_page_th_localizes_the_header_chrome_and_switcher_target() {
         let s = session_with_flash(false);
-        let html =
-            render_page(Language::Th, "Home", Some(&s), None, None, None, fragment()).into_string();
-        assert!(html.contains(r#"<html lang="th">"#), "html lang=th: {html}");
-        // The Thai page's switcher offers the opposite language, EN.
+        let html = render_page(
+            Language::Th,
+            "Office",
+            Some(&s),
+            &PageShell::Office,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
+        assert!(
+            html.contains(r#"<html lang="th" data-theme="default">"#),
+            "html lang=th: {html}"
+        );
         assert!(
             html.contains(r##"href="?m=home&c=home&a=switch_lang&lang=en""##),
             "the th page's switcher offers en: {html}"
@@ -595,16 +642,47 @@ mod tests {
             "the theme select's aria-label is Thai: {html}"
         );
         assert!(
-            html.contains(r##"<option value="std-dark">มาตรฐาน (มืด)</option>"##),
-            "the theme option labels are Thai: {html}"
+            html.contains(r##"<option value="default">สว่าง</option>"##),
+            "the light option is Thai: {html}"
         );
+        assert!(
+            html.contains(r##"<option value="dark">มืด</option>"##),
+            "the dark option is Thai: {html}"
+        );
+    }
+
+    /// Spec §3.3 — no auth: a session-bearing page carries the flash hook
+    /// but no user name and no logout link in the header.
+    #[test]
+    fn render_page_with_session_carries_no_user_name_or_logout_chrome() {
+        let s = session_with_flash(false);
+        let html = render_page(
+            Language::En,
+            "Office",
+            Some(&s),
+            &PageShell::Office,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
+        assert!(!html.contains("Test User"), "user name absent: {html}");
+        assert!(!html.contains("do_logout"), "logout link absent: {html}");
     }
 
     #[test]
     fn render_page_with_session_shows_flash_message_under_pinned_tag() {
         let s = session_with_flash(true);
-        let html =
-            render_page(Language::En, "Home", Some(&s), None, None, None, fragment()).into_string();
+        let html = render_page(
+            Language::En,
+            "Office",
+            Some(&s),
+            &PageShell::Office,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
         assert!(html.contains("Welcome back"), "flash text: {html}");
         // The message lives inside the flash div.
         let start = html
@@ -618,11 +696,41 @@ mod tests {
     #[test]
     fn render_page_with_session_and_no_flash_keeps_an_empty_flash_div() {
         let s = session_with_flash(false);
-        let html =
-            render_page(Language::En, "Home", Some(&s), None, None, None, fragment()).into_string();
+        let html = render_page(
+            Language::En,
+            "Office",
+            Some(&s),
+            &PageShell::Office,
+            "default",
+            None,
+            fragment(),
+        )
+        .into_string();
         assert!(
             html.contains(r#"<div class="flash-message"></div>"#),
             "empty flash div must stay in the DOM: {html}"
+        );
+    }
+
+    /// The storefront's store name is HTML-escaped (a `&` in the name must
+    /// not leak raw markup into the context label).
+    #[test]
+    fn the_storefront_context_label_escapes_the_store_name() {
+        let html = render_page(
+            Language::En,
+            "Store",
+            None,
+            &PageShell::Storefront {
+                store_name: "Pepita Paper & Print",
+            },
+            "pepita",
+            None,
+            fragment(),
+        )
+        .into_string();
+        assert!(
+            html.contains(r#"<div class="header-title">Pepita Paper &amp; Print</div>"#),
+            "the escaped context label: {html}"
         );
     }
 }

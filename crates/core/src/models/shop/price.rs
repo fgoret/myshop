@@ -1,7 +1,7 @@
 //! The major↔minor currency-unit conversion helpers (myshop-port ticket
-//! 06), ported from the source's price guard: upstream
+//! 06), ported from the source app's price guard
 //! `PublicCart.price(value: String): Option[Long]`
-//! (`tonkla/<upstream>/app/src/main/scala/com/<upstream>/PublicCart.scala:21`):
+//! (the source `PublicCart.scala:21`):
 //!
 //! ```scala
 //! def price(value: String): Option[Long] =

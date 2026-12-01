@@ -40,5 +40,8 @@ rust_decimal = { workspace = true }
 # ADR-0011 (spider7): the spawn tests seed their dedicated schemas off the
 # mock module's `MockMyshop::generate` census (the single source of test
 # data) — wired up in ticket 07.
+# The `gen_logo` example (ticket 08) regenerates the committed PNG mark
+# (`static/logo/myshop-{64,512}.png`) deterministically.
 [dev-dependencies]
+image = { workspace = true }
 mock = { path = "../mock" }

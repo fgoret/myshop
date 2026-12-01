@@ -18,6 +18,8 @@ use crate::framework::i18n::t;
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
 use crate::home;
+use crate::office;
+use crate::shop;
 
 /// The top-level router.
 pub struct Router;
@@ -27,8 +29,9 @@ impl Router {
     pub fn route(req: &AppRequest) -> AppResponse {
         match req.module.as_deref() {
             Some("home") => home::route(req),
-            // `shop` / `office` land in tickets 09 / 12; until then they
-            // answer the 404 arm like any present-but-unknown `m`.
+            Some("shop") => shop::route(req),
+            Some("office") => office::route(req),
+            // Present-but-unknown `m`: the 404 arm (spec §3.2).
             _ => not_found(req.lang),
         }
     }

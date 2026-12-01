@@ -1,6 +1,6 @@
 //! The `order_items` table descriptor + `OrderItem` domain type — the spec §5
 //! faithful-minimal port of the source `public.external_order_items` (DDL
-//! source of record: `tonkla/<upstream>/app/src/test/resources/schema.sql`),
+//! source of record: the source app's test-resources `schema.sql`),
 //! re-typed for MySQL on the common ORM (myshop-port ticket 06).
 //!
 //! Source `external_order_items` columns kept (spec §5): `id`, `order_id`,

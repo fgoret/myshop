@@ -33,6 +33,7 @@ dependencies = [
  "chrono",
  "common",
  "core",
+ "image",
  "maud",
  "mock",
  "rust_decimal",
