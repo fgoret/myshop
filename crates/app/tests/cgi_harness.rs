@@ -839,3 +839,539 @@ fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
         "the media 404: {headers}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Ticket 10 spawn pins (spec §8 "cart add/remove (classic + htmx shapes)")
+// — the session cart against the seeded `test-myshop` census (product 1
+// "Table Lamp" ฿150.00 in `altura`; product 25 "Ethiopia Yirgacheffe
+// Beans 250g" ฿150.00 in `sundial`; products 49/50 $8.99 / $12.36 in
+// `pepita`). Each test owns a throwaway `MYSHOP_SESSIONS_DIR`; the on-disk
+// session file is `{dir}/spd7_{id}` (the framework `common` prefix).
+// Graceful skip when the socket is down.
+// ---------------------------------------------------------------------------
+
+/// A throwaway sessions dir for one test (unique per name + pid; RUST_
+/// TEST_THREADS=1 keeps the parallel suites from sharing it).
+fn cart_sessions_dir(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("myshop_cart_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+/// The `mshop` session id off a response header block
+/// (`Set-Cookie: mshop=<id>; Path=/; HttpOnly`); `None` when the response
+/// carries no `mshop` cookie.
+fn mshop_session_id(headers: &str) -> Option<String> {
+    headers
+        .lines()
+        .find_map(|l| l.strip_prefix("Set-Cookie: mshop="))
+        .and_then(|v| v.split(';').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// The established session's on-disk file content (the bag's wire
+/// shape: the per-store `cart_<slug>` keys + the `flash` bag).
+fn session_file(sessions: &str, id: &str) -> String {
+    std::fs::read_to_string(format!("{sessions}/spd7_{id}")).unwrap_or_else(|e| {
+        panic!("session file missing after the write ({sessions}/spd7_{id}): {e}")
+    })
+}
+
+/// Ticket 10 spawn pin (spec §8 "cart add … classic"): the pinned
+/// product-page CTA target (`do_add`, GET) answers the classic 302 back
+/// to the store-scoped cart + the guest session's `Set-Cookie`; the
+/// session file carries the per-store bag line (`"cart_altura":"1:1"`),
+/// and the followed cart page renders the line (image, name, unit
+/// price), the qty steppers' `a=` targets, the remove form, the
+/// minor-unit total, and the checkout CTA.
+#[test]
+fn do_add_classic_wires_the_session_and_the_line_lands_on_the_cart_page() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("add_classic");
+    let db_env = test_db.as_str();
+
+    // The add (GET, no cookie → the guest session is created + written).
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=shop&c=cart&s=altura"),
+        "the classic add bounces back to the store-scoped cart: {headers}"
+    );
+    let id = mshop_session_id(&headers).expect("the mshop guest-session cookie");
+    assert_eq!(id.len(), 16, "the framework session id length: {id}");
+    // The session file: the per-store bag key carries the line.
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"1:1""#),
+        "the per-store bag line in the session file: {file}"
+    );
+
+    // The followed cart page: the line + the controls + the total + the
+    // checkout CTA, all store-scoped.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"id="cart-region""#),
+        "the htmx swap target region: {body}"
+    );
+    assert!(
+        body.contains(r#"src="?m=shop&c=media&id=1""#)
+            && body.contains(r#"href="?m=shop&c=product&id=1&s=altura">Table Lamp"#),
+        "the line's image + name: {body}"
+    );
+    assert!(
+        body.contains(r#"action="?m=shop&c=cart&a=do_add&id=1&qty=2&s=altura""#)
+            && body.contains(r#"action="?m=shop&c=cart&a=do_remove&id=1&qty=0&s=altura""#),
+        "the qty steppers' a= targets (up set-to-2, down set-to-0): {body}"
+    );
+    assert!(
+        body.contains(r#"action="?m=shop&c=cart&a=do_remove&id=1&s=altura""#),
+        "the line's remove form: {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">1</span>"#),
+        "the qty value: {body}"
+    );
+    assert!(
+        body.contains(r#"class="cart-total">฿150.00"#),
+        "the minor-unit total in the store currency: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=shop&c=checkout&s=altura""#) && body.contains("Checkout"),
+        "the checkout CTA targets the store-scoped c=checkout: {body}"
+    );
+}
+
+/// Ticket 10 spawn pin (spec §8 "cart add … htmx shape"): the same
+/// target with `HX-Request: true` (a POST, query + body-merged params)
+/// answers 200 + the session's `Set-Cookie` + the `#cart-region`
+/// fragment alone — no doctype, no `HX-Redirect` — and the upsert is
+/// the increment (the re-add bumps the line 1 → 2; the total follows:
+/// ฿300.00).
+#[test]
+fn do_add_htmx_swaps_the_cart_region_fragment_and_increments_the_line() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("add_htmx");
+    let db_env = test_db.as_str();
+
+    // Establish the session on the classic wire.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let id = mshop_session_id(&wire::split_out(out).0).expect("the guest-session cookie");
+    let cookie = format!("mshop={id}");
+
+    // The htmx re-add: the fragment + the increment upsert.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+            ("REQUEST_METHOD", "POST"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .lines()
+            .any(|l| l == format!("Set-Cookie: {cookie}; Path=/; HttpOnly")),
+        "the session write-back rides the Set-Cookie: {headers}"
+    );
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the in-place swap carries no navigation: {headers}"
+    );
+    assert!(
+        body.starts_with(r#"<div id="cart-region">"#),
+        "the fragment is the cart region alone: {body}"
+    );
+    assert!(
+        !body.contains("<!DOCTYPE") && !body.contains("site-header"),
+        "no document chrome in the fragment: {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">2</span>"#),
+        "the re-add incremented the line: {body}"
+    );
+    assert!(
+        body.contains(r#"class="cart-total">฿300.00"#),
+        "the 2 × ฿150.00 total in minor units: {body}"
+    );
+    // The bag followed suit on disk.
+    assert!(
+        session_file(&sessions, &id).contains(r#""cart_altura":"1:2""#),
+        "the incremented line in the session file"
+    );
+}
+
+/// Ticket 10 spawn pin (spec §8 "qty bounds"): the clamps land on the
+/// wire — `do_add&qty=100` caps at 99 (the `+` button renders
+/// `disabled` at the cap, the total is 99 × ฿150.00 = ฿14850.00), the
+/// capped increment holds at 99, `do_remove&qty=2` steers back down
+/// (฿300.00), an absent-`qty` `do_remove` removes the line (the empty
+/// state), and the second remove is an idempotent no-op.
+#[test]
+fn the_qty_bounds_pin_the_clamps_the_cap_and_the_remove() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("qty_bounds");
+    let db_env = test_db.as_str();
+
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let id = mshop_session_id(&wire::split_out(out).0).expect("cookie");
+    let cookie = format!("mshop={id}");
+
+    fn hx_spawn(query: &str, db_env: &str, sessions: &str, cookie: &str) -> String {
+        let out = spawn_cgi(
+            Some(query),
+            &[
+                ("MYSHOP_DB_NAME", db_env),
+                ("MYSHOP_SESSIONS_DIR", sessions),
+                ("HTTP_COOKIE", cookie),
+                ("HTTP_HX_REQUEST", "true"),
+                ("REQUEST_METHOD", "POST"),
+            ],
+        );
+        wire::split_out(out).1
+    }
+
+    // qty=100 → the cap: 99, the up button `disabled`, the total
+    // ฿14850.00.
+    let body = hx_spawn(
+        "m=shop&c=cart&a=do_add&id=1&qty=100&s=altura",
+        db_env,
+        &sessions,
+        &cookie,
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">99</span>"#),
+        "qty=100 clamps to 99: {body}"
+    );
+    assert!(
+        body.contains(r#"action="?m=shop&c=cart&a=do_add&id=1&qty=100&s=altura""#),
+        "the at-cap up form still targets set-to-100 (the server clamps): {body}"
+    );
+    assert!(
+        body.contains(r#"<button class="qty-btn" type="submit" disabled"#),
+        "the up button is disabled at the cap: {body}"
+    );
+    assert!(
+        body.contains(r#"class="cart-total">฿14850.00"#),
+        "the 99 × ฿150.00 total: {body}"
+    );
+    // The increment at the cap holds (re-adding can't overshoot).
+    let body = hx_spawn(
+        "m=shop&c=cart&a=do_add&id=1&s=altura",
+        db_env,
+        &sessions,
+        &cookie,
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">99</span>"#),
+        "the capped increment holds at 99: {body}"
+    );
+    // Down to 2: the total follows (฿300.00).
+    let body = hx_spawn(
+        "m=shop&c=cart&a=do_remove&id=1&qty=2&s=altura",
+        db_env,
+        &sessions,
+        &cookie,
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">2</span>"#)
+            && body.contains(r#"class="cart-total">฿300.00"#),
+        "do_remove&qty=2 steers down: {body}"
+    );
+    // Remove (absent qty): the empty state.
+    let body = hx_spawn(
+        "m=shop&c=cart&a=do_remove&id=1&s=altura",
+        db_env,
+        &sessions,
+        &cookie,
+    );
+    assert!(
+        body.contains("Your cart is empty") && !body.contains("Table Lamp"),
+        "the remove empties the cart: {body}"
+    );
+    // A second remove: the idempotent no-op (still empty, still 200).
+    let body = hx_spawn(
+        "m=shop&c=cart&a=do_remove&id=1&s=altura",
+        db_env,
+        &sessions,
+        &cookie,
+    );
+    assert!(
+        body.contains("Your cart is empty"),
+        "the absent-line remove is a no-op: {body}"
+    );
+    assert!(
+        session_file(&sessions, &id).contains(r#""cart_altura":"""#),
+        "the emptied key stays in the bag (the store scoping marker)"
+    );
+}
+
+/// Ticket 10 spawn pin (spec §8 "totals math (minor units, currency
+/// symbol)"): a second-currency store (`pepita`, USD) — two lines of
+/// distinct prices sum in minor units and render with the store's
+/// symbol: 2 × $8.99 + 1 × $12.36 = $30.34.
+#[test]
+fn the_totals_are_minor_units_in_the_store_currency() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("totals_usd");
+    let db_env = test_db.as_str();
+
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=49&s=pepita"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let id = mshop_session_id(&wire::split_out(out).0).expect("cookie");
+    let cookie = format!("mshop={id}");
+
+    // Increment 49 to qty 2, then add 50 (classic adds: 302s, the empty
+    // bodies are not the view target).
+    for add in [
+        "m=shop&c=cart&a=do_add&id=49&s=pepita",
+        "m=shop&c=cart&a=do_add&id=50&s=pepita",
+    ] {
+        let out = spawn_cgi(
+            Some(add),
+            &[
+                ("MYSHOP_DB_NAME", db_env),
+                ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+                ("HTTP_COOKIE", &cookie),
+            ],
+        );
+        wire::assert_redirect(out, "?m=shop&c=cart&s=pepita");
+    }
+    // The followed cart page: the totals.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&s=pepita"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"class="cart-total">$30.34"#),
+        "the minor-unit sum across the two lines: {body}"
+    );
+    // The line cells: 2 × $8.99 = $17.98, and the $12.36 line.
+    assert!(
+        body.contains(">$17.98") && body.contains(">$12.36"),
+        "the per-line minor totals: {body}"
+    );
+    assert!(
+        body.contains(">$8.99"),
+        "the unit prices keep the store symbol: {body}"
+    );
+    // The bag: both lines, pepita-scoped, in insertion order.
+    assert!(
+        session_file(&sessions, &id).contains(r#""cart_pepita":"49:2,50:1""#),
+        "the pepita-scoped bag value"
+    );
+}
+
+/// Ticket 10 spawn pin (spec §8 "store-scoping (add in store A, view
+/// store B)"): the session carries the lines per store — the add in
+/// `altura` and the add in `sundial` land under their own bag keys,
+/// each store's cart page shows only its own line, and an add of a
+/// foreign product id flashes without creating a line in the local
+/// bag.
+#[test]
+fn the_cart_is_scoped_per_store_in_the_session() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("store_scope");
+    let db_env = test_db.as_str();
+
+    // Add in altura (product 1), then in sundial (product 25).
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let id = mshop_session_id(&wire::split_out(out).0).expect("cookie");
+    let cookie = format!("mshop={id}");
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=25&s=sundial"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    wire::assert_redirect(out, "?m=shop&c=cart&s=sundial");
+    // The one session file carries both stores' keys.
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"1:1""#) && file.contains(r#""cart_sundial":"25:1""#),
+        "the per-store keys in one session: {file}"
+    );
+
+    // View store B (sundial): only B's line; the default-store view
+    // (absent s= → altura): only altura's line.
+    fn view(query: &str, db_env: &str, sessions: &str, cookie: &str) -> String {
+        let out = spawn_cgi(
+            Some(query),
+            &[
+                ("MYSHOP_DB_NAME", db_env),
+                ("MYSHOP_SESSIONS_DIR", sessions),
+                ("HTTP_COOKIE", cookie),
+            ],
+        );
+        wire::split_out(out).1
+    }
+    let body = view("m=shop&c=cart&s=sundial", db_env, &sessions, &cookie);
+    assert!(
+        body.contains("Ethiopia Yirgacheffe Beans 250g") && !body.contains("Table Lamp"),
+        "the sundial cart shows only the sundial line: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=shop&c=checkout&s=sundial""#),
+        "the checkout CTA stays store-scoped: {body}"
+    );
+    let body = view("m=shop&c=cart", db_env, &sessions, &cookie);
+    assert!(
+        body.contains("Table Lamp") && !body.contains("Ethiopia Yirgacheffe Beans 250g"),
+        "the default store's cart shows only its own line: {body}"
+    );
+
+    // The foreign-product add (sundial's product 25, in altura's cart):
+    // the htmx fragment carries the flash, and altura's bag gains no
+    // line.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=25&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+            ("REQUEST_METHOD", "POST"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(
+        headers.starts_with("Status: 200\r\n")
+            && body.contains("That product is no longer available."),
+        "the unknown-for-this-store product flashes: {body}"
+    );
+    assert!(
+        body.contains(r#"<span class="qty-value">1</span>"#)
+            && !body.contains("Ethiopia Yirgacheffe Beans 250g"),
+        "the flash created no line — the altura cart is unchanged: {body}"
+    );
+    assert!(
+        session_file(&sessions, &id).contains(r#""cart_altura":"1:1""#),
+        "the altura key still carries only product 1"
+    );
+}
+
+/// Ticket 10 spawn pin (spec §3.1 "unknown product → flash, no line
+/// created", classic wire): a `do_add` for an unseeded product id
+/// answers the 302 + the session cookie; the session file's bag value
+/// stays empty for the store, the flash lands in the framework `flash`
+/// bag, and the redirected cart page shows the flash in the hook above
+/// the empty region.
+#[test]
+fn do_add_unknown_product_flashes_and_creates_no_line() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let sessions = cart_sessions_dir("unknown_flash");
+    let db_env = test_db.as_str();
+
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=9999&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let id = mshop_session_id(&headers).expect("the session still establishes");
+    // No line: the store's bag value is the empty string, and the flash
+    // is in the bag.
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"""#),
+        "the unknown product creates no line: {file}"
+    );
+    assert!(
+        file.contains("That product is no longer available."),
+        "the flash rides the session bag: {file}"
+    );
+
+    // The redirected cart page: the flash in the framework hook, the
+    // empty region.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<div class="flash-message">That product is no longer available.</div>"#),
+        "the flash hook shows the message: {body}"
+    );
+    assert!(
+        body.contains("Your cart is empty") && !body.contains("Table Lamp"),
+        "the region stays empty: {body}"
+    );
+}
