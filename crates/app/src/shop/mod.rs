@@ -1,13 +1,28 @@
-//! The `m=shop` storefront routing module — the per-store theme shell
-//! (myshop-port ticket 08, spec §3.1 / §4.5–§4.6) ahead of the storefront
-//! screens (ticket 09): `c=home` (and the absent/empty-`c` default)
-//! renders the storefront chrome — the MyShop wordmark, the store name as
-//! the current-context label, the `en`/`th` switcher, **no theme select**
-//! — with the store's pinned theme resolved from `theme_settings`
-//! server-rendered as the `<html data-theme>` attribute (the `default`
-//! house fallback for a store without a settings row).
+//! The `m=shop` storefront routing module (myshop-port ticket 08 shell +
+//! ticket 09 read surface, spec §3.1 / §4.5–§4.6): the per-store theme
+//! shell (the MyShop wordmark, the store name as the current-context
+//! label, the `en`/`th` switcher, **no theme select** — the store's
+//! pinned theme resolved from `theme_settings` server-rendered as the
+//! `<html data-theme>` attribute, the `default` house fallback for a
+//! store without a settings row) plus the read screens:
+//!
+//! - `c=home` (and the absent/empty-`c` default) — the store banner
+//!   (name, business name, currency) + the featured-products grid;
+//! - `c=products` — all visible products in `sort_order` (the simple
+//!   one-shot list);
+//! - `c=search` + `q` — the store-scoped `LIKE` over name + description;
+//! - `c=product` + `id` — the detail (image via the `c=media` route URL
+//!   resolved through `storefront_media`, price in the store's currency,
+//!   the add-to-cart CTA);
+//! - `c=media` + `id` — the binary image route (the re-derived bytes +
+//!   the row's `Content-Type`; unknown id → 404).
+//!
+//! The cart / checkout / order screens land in tickets 10–11.
 
+mod catalog;
+mod format;
 mod shop_controller;
+mod views;
 
 use shop_controller::ShopController;
 

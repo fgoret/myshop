@@ -9,4 +9,10 @@ workspace = true
 [dependencies]
 common = { path = "../common" }
 chrono = { workspace = true }
+# The deterministic demo product-image generator
+# (`models/shop/product_image`, ticket 09 seam): the storefront `c=media`
+# route and the office product create (ticket 13) re-derive the media
+# bytes through core; spider7's `core` crate carries the same workspace
+# dep for the ported `misc.ImageUtils`.
+image = { workspace = true }
 rust_decimal = { workspace = true }

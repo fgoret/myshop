@@ -47,10 +47,8 @@ pub enum AppResponse {
     /// `disposition: 'inline'` analog). `body` is raw, not UTF-8, so the
     /// byte-exact wire is [`to_cgi_bytes`](Self::to_cgi_bytes). No
     /// `Set-Cookie` line: the image serving runs on an established session
-    /// (the `mshop` cookie is already with the browser). The media route
-    /// lands in ticket 09; the bin-target dead-code lint is allowed until
-    /// then.
-    #[allow(dead_code)]
+    /// (the `mshop` cookie is already with the browser). The storefront's
+    /// `c=media` route serves it (ticket 09).
     Binary {
         status: u16,
         content_type: String,
@@ -106,9 +104,7 @@ impl AppResponse {
     }
 
     /// A 200 inline binary body under `content_type` (the `c=media`
-    /// route; e.g. a product image as `image/png`). Ticket 09 lands the
-    /// consumer; the bin-target dead-code lint is allowed until then.
-    #[allow(dead_code)]
+    /// route; e.g. a product image as `image/png`).
     pub fn binary(content_type: impl Into<String>, body: impl Into<Vec<u8>>) -> Self {
         AppResponse::Binary {
             status: 200,
@@ -118,9 +114,6 @@ impl AppResponse {
     }
 
     /// An inline binary body with an explicit status (e.g. a 404 image).
-    /// Ticket 09 lands the consumer; the bin-target dead-code lint is
-    /// allowed until then.
-    #[allow(dead_code)]
     pub fn binary_status(
         status: u16,
         content_type: impl Into<String>,
@@ -179,9 +172,10 @@ impl AppResponse {
     /// through a UTF-8 conversion (byte-identical for the `Html`/`Redirect`
     /// arms; `main` writes `to_cgi_bytes` directly so a `Binary` body's
     /// non-UTF-8 bytes never pass through here).
-    #[allow(dead_code)]
     // The string view for the test/router asserts; the wire itself goes
-    // through `to_cgi_bytes` (bank 01).
+    // through `to_cgi_bytes` (bank 01). Bin-target dead-code allowed
+    // (the consumers are `#[cfg(test)]`).
+    #[allow(dead_code)]
     pub fn to_cgi_output(&self) -> String {
         String::from_utf8_lossy(&self.to_cgi_bytes()).into_owned()
     }

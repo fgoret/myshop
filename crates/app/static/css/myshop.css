@@ -384,6 +384,52 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .shop-home .card, .office-home .card{ padding:1rem 1.25rem; max-width:40rem; }
 .shop-home .card p, .office-home .card p{ color:var(--text-muted); }
 
+/* The storefront screens (ticket 09, spec §3.1): the kept components
+   (.card / .btn-primary / .field / the myshop-table* region / the
+   launcher-card grid) plus this page-scoped, token-only skin. */
+/* The store banner (the home's band): the theme's `--hero-grad` token
+   ground (the source themes' flat photo fallback; the house themes'
+   gradient) with white copy. */
+.shop-home .shop-banner{ padding:1.5rem 1.25rem; margin-bottom:1.25rem;
+  background:var(--hero-grad); color:#fff; }
+.shop-home .shop-banner h1{ margin:0 0 .25rem; }
+.shop-home .shop-banner p{ margin:0; color:rgba(255,255,255,.85); }
+.shop-banner .shop-currency{ margin-top:.5rem; font-weight:600;
+  color:rgba(255,255,255,.85); }
+/* The featured grid's card skin: the launcher-card pattern carrying
+   the product image (the `c=media` route URL; the media row's
+   width/height). */
+.module-card img{ width:100%; aspect-ratio:4/3; object-fit:cover;
+  border-radius:var(--field-radius); margin-bottom:.5rem; }
+.module-card .shop-card-price{ font-size:.75rem; color:var(--text-muted);
+  margin-top:.15rem; }
+/* The empty-state card (no visible products: no-DB / empty store —
+   research 01(e)'s "Products arrive here"). */
+.shop-home .shop-empty{ color:var(--text-muted); text-align:center; }
+/* The search form (the research-03(b) GET shape: the bare CGI action,
+   the routing in the hidden fields) above the products table. */
+.shop-search form{ display:flex; gap:.75rem; align-items:flex-end;
+  max-width:34rem; margin-bottom:1rem; }
+.shop-search form .field{ flex:1; }
+.shop-search form .btn-primary{ width:auto; }
+/* The products table's name link. */
+.shop-product-link{ color:var(--text-primary); text-decoration:none; font-weight:600; }
+.shop-product-link:hover{ color:var(--brand); }
+/* The product detail: the card skin with the image + the price + the
+   add-to-cart CTA row. */
+.shop-product-detail{ padding:1.25rem; max-width:44rem; }
+.shop-product-detail img{ width:100%; max-width:22rem;
+  border-radius:var(--card-radius); margin-bottom:1rem; }
+.shop-product-detail h1{ margin:0 0 .5rem; }
+.shop-product-desc{ color:var(--text-muted); margin:0 0 .75rem; }
+.shop-product-price{ font-size:1.25rem; font-weight:700;
+  font-variant-numeric:tabular-nums; }
+.shop-product-actions{ display:flex; gap:.5rem; margin-top:1rem; }
+.shop-product-actions .btn-primary{ width:auto; }
+/* The storefront 404 bodies. */
+.shop-404{ max-width:30rem; }
+.shop-404 p{ color:var(--text-muted); }
+
 /* The ADR-0010 list-table region (ticket 05's `dynamic_table.rs`
    `myshop-table*` contract — spider7's `bank-table*` family
    re-prefixed): the sticky header is pure CSS; the scroll region owns
