@@ -17,7 +17,7 @@ use core::models::shop::order_item::{order_item_table, OrderItem, ORDER_ID};
 use core::models::shop::product_image::{product_image_bytes, sha256_hex};
 use core::models::shop::store::{store_table, Store};
 use core::models::shop::storefront_media::StorefrontMedia;
-use core::models::shop::theme_settings::ThemeSettings;
+use core::models::shop::theme_settings::{theme_settings_table, ThemeSettings};
 use std::collections::HashSet;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -910,6 +910,14 @@ fn mshop_session_id(headers: &str) -> Option<String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string)
+}
+
+/// The response body with the framework's `<!-- stats: … -->` trailer
+/// line stripped (the empty-body HX-Redirect navigation's assert shape).
+fn body_without_stats(body: &str) -> String {
+    body.lines()
+        .filter(|l| !l.trim_start().starts_with("<!-- stats:"))
+        .collect()
 }
 
 /// The established session's on-disk file content (the bag's wire
@@ -1965,4 +1973,556 @@ fn do_add_unknown_product_flashes_and_creates_no_line() {
         body.contains("Your cart is empty") && !body.contains("Table Lamp"),
         "the region stays empty: {body}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Ticket 12 spawn pins (spec §8 "office settings save, theme pick") — the
+// back office against the seeded `test-myshop` census (the five published
+// stores, each with its pinned `theme_settings` row). The write tests use a
+// throwaway published store (slug `port12tmp` — the census rows stay
+// untouched; the row + its `theme_settings` are deleted afterwards, and any
+// stray rows from an earlier interrupted run are cleared first, keeping the
+// pin re-runnable). Graceful skip when the socket is down.
+// ---------------------------------------------------------------------------
+
+/// Clear any stray `port12tmp` rows (a previously interrupted run), and
+/// create + return the throwaway published store the ticket 12 write pins
+/// use (its `theme_settings` row is created by the first `do_select` —
+/// the upsert's create arm).
+fn theme_throwaway_store(db: &mut Database) -> Store {
+    // An earlier interrupted run's stray rows are cleared first (the pin
+    // stays re-runnable on the working `test-myshop` schema).
+    let pre = db
+        .single("select id from stores where store_slug = 'port12tmp'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok());
+    if let Some(old_id) = pre {
+        if let Some(ts_id) = db
+            .single(&format!(
+                "select id from theme_settings where store_id = {old_id}"
+            ))
+            .unwrap()
+            .and_then(|v| v.parse::<i32>().ok())
+        {
+            theme_settings_table().delete_record(db, ts_id).ok();
+        }
+        store_table().delete_record(db, old_id).ok();
+    }
+    let mut tmp = Store {
+        store_name: "Port 12 Theme Lab".into(),
+        store_slug: "port12tmp".into(),
+        status: "published".into(),
+        ..Store::default()
+    };
+    store_table()
+        .create(db, &mut tmp)
+        .expect("the throwaway store inserts");
+    tmp
+}
+
+/// Delete the throwaway store's `theme_settings` row (when present) + the
+/// store itself.
+fn delete_throwaway_store(db: &mut Database, store_id: i32) {
+    if let Some(ts) =
+        ThemeSettings::find_by_store(db, store_id, &HashSet::new()).expect("the theme row read")
+    {
+        theme_settings_table()
+            .delete_record(db, ts.id)
+            .expect("the theme row deletes");
+    }
+    store_table()
+        .delete_record(db, store_id)
+        .expect("the throwaway store deletes");
+}
+
+/// Ticket 12 spawn pin (spec §8 "office shell + store switcher", live
+/// census): the office shell renders the light theme server-side + the
+/// light/dark select + the office IIFE, the **store switcher carries the
+/// five published census stores** with the resolved store's option
+/// `selected` (absent `s=` → the default `altura`; `s=sundial` re-scopes),
+/// and the `c=home` landing names the current store + offers the settings
+/// / themes / products launcher cards (the products href is ticket 13's
+/// target — ready, unimplemented).
+#[test]
+fn the_office_live_shell_pins_the_store_switcher_and_the_home_launcher() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=office&c=home"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="default">"#),
+        "the office ships the light theme: {body}"
+    );
+    assert!(
+        body.contains(r#"class="theme-select""#)
+            && body.contains(r##"<option value="dark">Dark</option>"##)
+            && body.contains("var KEY = \"theme\";"),
+        "the light/dark select + the head IIFE: {body}"
+    );
+    // The store switcher: the five published census stores.
+    for slug in ["altura", "sundial", "pepita", "hedgerow", "kinema"] {
+        assert!(
+            body.contains(&format!(r#"<option value="{slug}""#)),
+            "the switcher carries {slug}: {body}"
+        );
+    }
+    assert!(
+        body.contains(r#"<option value="altura"><selected></selected>"#),
+        "absent s= resolves the default store, marked: {body}"
+    );
+    // The landing: the current store card + the three launcher cards
+    // (store-scoped — the products card's target is ticket 13's screen).
+    assert!(
+        body.contains("<h1>Altura Home Goods</h1>") && body.contains("altura/THB"),
+        "the current-store card: {body}"
+    );
+    // The launcher cards target the resolved store (the default `altura`
+    // here) — the products card's target is ticket 13's screen, ready and
+    // unimplemented.
+    for c in ["settings", "themes", "products"] {
+        assert!(
+            body.contains(&format!(r#"href="?m=office&c={c}&s=altura""#)),
+            "the altura {c} launcher: {body}"
+        );
+    }
+
+    // s=sundial re-scopes the office: the switcher's selected option moves,
+    // the landing names the other store, the launcher cards follow the `s=`.
+    let out = spawn_cgi(Some("m=office&c=home&s=sundial"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<option value="sundial"><selected></selected>"#)
+            && !body.contains(r#"<option value="altura"><selected></selected>"#),
+        "the switcher marks sundial: {body}"
+    );
+    assert!(
+        body.contains("<h1>Sundial Coffee Roasters</h1>") && body.contains("sundial/THB"),
+        "the landing names the re-scoped store: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=office&c=products&s=sundial""#),
+        "the launcher cards carry the re-scoped s=: {body}"
+    );
+}
+
+/// Ticket 12 spawn pin (spec §8 "office settings save"): the settings
+/// form prefills from the store's `stores` row; `do_save`'s validation
+/// failures flash the joined field errors (classic: the 302 + the follow
+/// page's hook flash; htmx: the `#settings-region` fragment with the
+/// in-region error box + the POSTed values re-prefilled), and write no
+/// row; a valid save writes all four fields.
+#[test]
+fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_settings_save");
+
+    // The prefill: pepita's row renders into the four inputs
+    // (`&` → `&amp;` — the form values are maud-escaped).
+    let out = spawn_cgi(
+        Some("m=office&c=settings&s=pepita"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"id="settings-region""#)
+            && body.contains(r#"action="?m=office&c=settings&a=do_save&s=pepita""#)
+            && body.contains("hx-target=\"#settings-region\""),
+        "the form card is the htmx swap target: {body}"
+    );
+    assert!(
+        body.contains(r#"name="store_name" type="text" value="Pepita Paper &amp; Print""#)
+            && body.contains(r#"name="business_name" type="text" value="Pepita Print Co.""#)
+            && body.contains(
+                r#"name="currency" type="text" value="USD" placeholder="THB" maxlength="3""#
+            )
+            && body
+                .contains(r#"name="support_email" type="email" value="hello@pepita.example.com""#),
+        "the four inputs prefill from the stores row: {body}"
+    );
+
+    // The classic validation failure: empty store_name + lowercase currency
+    // + a shape-failing email → the 302 back to the store-scoped settings;
+    // the follow page flashes the joined errors in the hook, the row stands.
+    let pepita_id: i32 = db
+        .single("select id from stores where store_slug = 'pepita'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the pepita store id");
+    let pre_row = db
+        .named_query(&format!("select * from stores where id = {pepita_id}"), 0)
+        .expect("the pre-state row");
+    let out = spawn_cgi_post(
+        "m=office&c=settings&a=do_save&s=pepita",
+        "store_name=&business_name=X&currency=thb&support_email=not-an-email",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=office&c=settings&s=pepita"),
+        "the classic failure bounces back to the settings: {headers}"
+    );
+    let id = mshop_session_id(&headers).expect("the guest-session cookie");
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains("Store name is required.")
+            && file.contains("Currency must be a three-letter uppercase code (e.g. THB).")
+            && file.contains("Support email must be a valid email address."),
+        "the joined field errors ride the flash bag: {file}"
+    );
+    let out = spawn_cgi(
+        Some("m=office&c=settings&s=pepita"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<div class="flash-message">Store name is required. Currency must be a three-letter uppercase code (e.g. THB). Support email must be a valid email address.</div>"#),
+        "the joined errors flash in the hook: {body}"
+    );
+    let post_row = db
+        .named_query(&format!("select * from stores where id = {pepita_id}"), 0)
+        .expect("the post-state row");
+    assert_eq!(pre_row, post_row, "the validation failure writes no row");
+
+    // The htmx validation failure: the `#settings-region` fragment alone —
+    // the in-region error box, the POSTed values re-prefilled, no
+    // navigation header, the session write-back.
+    let out = spawn_cgi_post(
+        "m=office&c=settings&a=do_save&s=pepita",
+        "store_name=&business_name=X&currency=thb&support_email=not-an-email",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the in-place swap carries no navigation: {headers}"
+    );
+    assert!(
+        body.starts_with(r#"<div id="settings-region">"#),
+        "the fragment is the settings region alone: {body}"
+    );
+    assert!(
+        !body.contains("<!DOCTYPE") && !body.contains("site-header"),
+        "no document chrome in the fragment: {body}"
+    );
+    assert!(
+        body.contains(r#"class="flash-message error""#) && body.contains("Store name is required."),
+        "the errors flash in the region: {body}"
+    );
+    assert!(
+        body.contains(r#"name="currency" type="text" value="thb" placeholder="THB" maxlength="3""#)
+            && body.contains(r#"name="support_email" type="email" value="not-an-email""#),
+        "the POSTed values re-prefill in the swapped fragment: {body}"
+    );
+
+    // The valid save: all four fields write to the row; the classic wire
+    // is the 302 + the "Settings saved." flash, the htmx wire is the
+    // empty-body HX-Redirect navigation (ADR-0008). The store's values are
+    // restored afterwards (the census stays the read pre-state).
+    let out = spawn_cgi_post(
+        "m=office&c=settings&a=do_save&s=pepita",
+        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let saved = db
+        .single(&format!(
+            "select store_name from stores where id = {pepita_id}"
+        ))
+        .unwrap()
+        .expect("the saved name reads back");
+    assert_eq!(saved, "Pepita Renamed", "do_save wrote the row");
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains("Settings saved."),
+        "the success flash rides the bag: {file}"
+    );
+
+    let out = spawn_cgi_post(
+        "m=office&c=settings&a=do_save&s=pepita",
+        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .lines()
+            .any(|l| l.trim() == "HX-Redirect: ?m=office&c=settings&s=pepita"),
+        "the htmx success is the HX-Redirect navigation: {headers}"
+    );
+    assert!(
+        body_without_stats(&body).trim().is_empty(),
+        "the navigation's empty body: {body}"
+    );
+
+    // Cross-surface visibility: the storefront's next render for pepita
+    // carries the saved banner copy + currency (office writes show on
+    // the storefront with its next page load).
+    let out = spawn_cgi(
+        Some("m=shop&c=home&s=pepita"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("<h1>Pepita Renamed</h1>") && body.contains(r#"class="shop-currency">EUR"#),
+        "the storefront banner follows the do_save: {body}"
+    );
+
+    // Restore the census row through the ORM (the pin's write stays out
+    // of the read pre-state).
+    let mut restored = Store::find_by_slug(&mut db, "pepita", &HashSet::new())
+        .expect("the pepita row reads back")
+        .expect("pepita stands");
+    restored.store_name = "Pepita Paper & Print".into();
+    restored.business_name = "Pepita Print Co.".into();
+    restored.currency = "USD".into();
+    restored.support_email = "hello@pepita.example.com".into();
+    restored.updated_at = chrono::Utc::now().naive_local();
+    store_table()
+        .update(&mut db, &mut restored)
+        .expect("the census row restores");
+}
+
+/// Ticket 12 spawn pin (spec §8 "theme pick", cross-surface visibility):
+/// the theme picker on the live census — a store without a
+/// `theme_settings` row marks `default` current (the house fallback), a
+/// valid `do_select` upserts the store's single row (the create arm, then
+/// the update arm — the `UNIQUE(store_id)` invariant: exactly one row
+/// through the whole test), and the pick is visible to the storefront on
+/// its next render (the `data-theme` follows the new key; the settings
+/// banner copy follows a `do_save`). The classic wire is the 302 + the
+/// flash; the htmx wire is the empty-body `HX-Redirect` navigation on a
+/// success, the `#themes-region` fragment on a failure (an unknown key).
+#[test]
+fn the_office_theme_do_select_upserts_theme_settings_and_flashes() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_theme_select");
+
+    // The throwaway store (the create arm starts from no settings row).
+    let tmp = theme_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    // The live picker: `default` current (the house fallback — the
+    // store has no `theme_settings` row yet), the six swatches, the
+    // form's htmx wire.
+    let out = spawn_cgi(
+        Some("m=office&c=themes&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="default">"#),
+        "the office ships the light theme: {body}"
+    );
+    assert!(
+        body.contains(r#"id="themes-region""#)
+            && body.contains(r#"action="?m=office&c=themes&a=do_select&s=port12tmp""#)
+            && body.contains("hx-target=\"#themes-region\""),
+        "the picker card is the htmx swap target: {body}"
+    );
+    for key in [
+        "default", "altura", "sundial", "pepita", "hedgerow", "kinema",
+    ] {
+        assert!(
+            body.contains(&format!(
+                r#"<label class="{}" data-theme="{key}">"#,
+                if key == "default" {
+                    "theme-swatch is-active"
+                } else {
+                    "theme-swatch"
+                }
+            )),
+            "the swatch tile {key} (default marked current): {body}"
+        );
+        assert!(
+            body.contains(&format!(r#"name="theme" value="{key}""#)),
+            "the radio {key}: {body}"
+        );
+    }
+    assert!(
+        body.contains(r#"class="swatch-card""#)
+            && body.contains(r#"class="swatch-line""#)
+            && body.contains(r#"class="swatch-accent""#),
+        "the CSS-variable palette previews: {body}"
+    );
+
+    // The classic valid pick: `kinema` → the 302 back to the store-scoped
+    // themes + the guest session's `Set-Cookie`; the `theme_settings`
+    // row is created (the upsert's create arm).
+    let out = spawn_cgi_post(
+        "m=office&c=themes&a=do_select&s=port12tmp",
+        "theme=kinema",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=office&c=themes&s=port12tmp"),
+        "the classic pick bounces back to the themes: {headers}"
+    );
+    let id = mshop_session_id(&headers).expect("the guest-session cookie");
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains("Theme set to Kinema"),
+        "the success flash rides the bag: {file}"
+    );
+    let ts = ThemeSettings::find_by_store(&mut db, tmp_id, &HashSet::new())
+        .expect("the theme row read")
+        .expect("the upsert created the row");
+    assert_eq!(ts.theme_key, "kinema", "the create arm wrote the pick");
+
+    // The followed picker now marks `kinema` current.
+    let out = spawn_cgi(
+        Some("m=office&c=themes&s=port12tmp"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<label class="theme-swatch is-active" data-theme="kinema">"#),
+        "kinema is marked current after the pick: {body}"
+    );
+    assert!(
+        !body.contains(r#"class="theme-swatch is-active" data-theme="default""#),
+        "default is no longer marked: {body}"
+    );
+
+    // The htmx success: `pepita` → 200 + the empty body + the
+    // `HX-Redirect` navigation (ADR-0008); the row updates (the update
+    // arm) — still exactly one row.
+    let out = spawn_cgi_post(
+        "m=office&c=themes&a=do_select&s=port12tmp",
+        "theme=pepita",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .lines()
+            .any(|l| l.trim() == "HX-Redirect: ?m=office&c=themes&s=port12tmp"),
+        "the htmx success is the HX-Redirect navigation: {headers}"
+    );
+    assert!(
+        body_without_stats(&body).trim().is_empty(),
+        "the navigation's empty body: {body}"
+    );
+    let ts = ThemeSettings::find_by_store(&mut db, tmp_id, &HashSet::new())
+        .expect("the theme row read")
+        .expect("the row stands");
+    assert_eq!(ts.theme_key, "pepita", "the update arm wrote the pick");
+    let row_count = db
+        .single(&format!(
+            "select count(*) from theme_settings where store_id = {tmp_id}"
+        ))
+        .unwrap()
+        .and_then(|v| v.parse::<i64>().ok())
+        .expect("the row count");
+    assert_eq!(row_count, 1, "the UNIQUE(store_id) invariant: one row");
+
+    // The htmx failure: an unknown key → the `#themes-region` fragment
+    // alone, the in-region error box, no navigation; the row stands.
+    let out = spawn_cgi_post(
+        "m=office&c=themes&a=do_select&s=port12tmp",
+        "theme=nosuch",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the failure wire carries no navigation: {headers}"
+    );
+    assert!(
+        body.starts_with(r#"<div id="themes-region">"#),
+        "the fragment is the themes region alone: {body}"
+    );
+    assert!(
+        !body.contains("<!DOCTYPE") && !body.contains("site-header"),
+        "no document chrome in the fragment: {body}"
+    );
+    assert!(
+        body.contains(r#"class="flash-message error""#) && body.contains("Unknown theme."),
+        "the error flashes in the region: {body}"
+    );
+    assert!(
+        body.contains(r#"<label class="theme-swatch is-active" data-theme="pepita">"#),
+        "the row stands — pepita still current: {body}"
+    );
+
+    // Cross-surface visibility: the storefront's next render for the
+    // store picks up the pick (the `data-theme` follows the new key) +
+    // the banner copy (the store name from the `stores` row).
+    let out = spawn_cgi(
+        Some("m=shop&c=home&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="pepita">"#),
+        "the storefront renders the picked theme: {body}"
+    );
+    assert!(
+        body.contains("<h1>Port 12 Theme Lab</h1>"),
+        "the storefront banner carries the store name: {body}"
+    );
+
+    // The throwaway store (its `theme_settings` row too) goes away.
+    delete_throwaway_store(&mut db, tmp_id);
 }
