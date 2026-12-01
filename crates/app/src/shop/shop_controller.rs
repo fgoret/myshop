@@ -136,6 +136,17 @@ impl<'a> ShopEnv<'a> {
         }
     }
 
+    /// The store's search hit for `q` (the `c=search` source); the empty
+    /// list on the no-DB / no-store degrade (the empty state).
+    fn search_hits(&mut self, q: &str) -> Vec<Listing> {
+        match (&mut self.db, self.store.as_ref()) {
+            (Some(db), Some(store)) => {
+                catalog::search_listings(db, store.id, q).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// One product's listing for the resolved store (the `c=product`
     /// source); `None` on the no-DB / no-store degrade or when the
     /// product is absent / hidden / other-store.
@@ -149,15 +160,23 @@ impl<'a> ShopEnv<'a> {
     }
 }
 
+/// The request's `id` param when it parses to a positive integer (the
+/// `c=product` / `c=media` addressing; a non-positive / malformed id is
+/// the same as absent — the 404 arm).
+fn positive_id(req: &AppRequest) -> Option<i32> {
+    req.params
+        .get("id")
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|i| *i > 0)
+}
+
 /// `c=home` (and the absent-`c` default): the store home (spec §3.1).
 fn home_page(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
     let listings = ctx.listings();
-    let title = ctx
-        .store
-        .as_ref()
-        .map(|s| s.store_name.as_str())
-        .unwrap_or_else(|| t(lang, "Storefront", "หน้าร้าน"));
+    // The page title: the resolved store's name, the same localized
+    // placeholder the header's context slot degrades to.
+    let title = ctx.store_label();
     AppResponse::html(ctx.render(title, views::home(lang, ctx.store.as_ref(), &listings)))
 }
 
@@ -184,10 +203,7 @@ fn search_page(mut ctx: ShopEnv) -> AppResponse {
         .map(|s| s.as_str())
         .unwrap_or("")
         .to_string();
-    let listings = match (&mut ctx.db, ctx.store.as_ref()) {
-        (Some(db), Some(store)) => catalog::search_listings(db, store.id, &q).unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let listings = ctx.search_hits(&q);
     AppResponse::html(ctx.render(
         t(lang, "Search", "ค้นหา"),
         views::search(lang, ctx.store.as_ref(), &q, &listings),
@@ -199,12 +215,7 @@ fn search_page(mut ctx: ShopEnv) -> AppResponse {
 /// store; otherwise the 404 full page (the "No such product." arm).
 fn product_page(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
-    let id = ctx
-        .req
-        .params
-        .get("id")
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .filter(|i| *i > 0);
+    let id = positive_id(ctx.req);
     match id.and_then(|id| ctx.listing_for(id)) {
         Some(listing) => AppResponse::html(ctx.render(
             &listing.name,
@@ -230,12 +241,7 @@ fn product_page(mut ctx: ShopEnv) -> AppResponse {
 /// binary 404. No session / store chrome: the `<img>` tag's plain
 /// GET.
 fn media_route(mut ctx: ShopEnv) -> AppResponse {
-    let id = ctx
-        .req
-        .params
-        .get("id")
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .filter(|i| *i > 0);
+    let id = positive_id(ctx.req);
     let media = id.and_then(|id| {
         ctx.db.as_mut().and_then(|db| {
             StorefrontMedia::find(db, id, &HashSet::new())

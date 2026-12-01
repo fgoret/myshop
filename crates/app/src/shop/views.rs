@@ -76,6 +76,20 @@ pub(crate) fn add_to_cart_href(product_id: i32, store: Option<&Store>) -> String
     )
 }
 
+/// The listing's product image (the `c=media` URL resolved through
+/// `storefront_media`, spec §5 note / research 01(c), the media row's
+/// pixel dimensions as the `<img>` attributes). A `Pre`, so a listing
+/// without a resolvable media row renders nothing where the image would
+/// be — the card / detail just stands without it.
+fn product_image(l: &Listing) -> Pre {
+    html! {
+        @if let (Some(mid), Some(w), Some(h)) = (l.media_id, l.media_width, l.media_height) {
+            img src=(maud::PreEscaped(media_href(mid)))
+                width=(w) height=(h) alt=(l.name.as_str()) {}
+        }
+    }
+}
+
 /// `c=home` (spec §3.1): the themed store banner (name, business name,
 /// currency) + the featured-products grid (the launcher-card pattern;
 /// the source's home skeleton, research 01(e) — the banner stands in
@@ -108,10 +122,7 @@ pub fn home(lang: Language, store: Option<&Store>, listings: &[Listing]) -> Pre 
                         @for l in featured {
                             a class="card module-card"
                                href=(maud::PreEscaped(product_href(l.product_id, store))) {
-                                @if let (Some(mid), Some(w), Some(h)) = (l.media_id, l.media_width, l.media_height) {
-                                    img src=(maud::PreEscaped(media_href(mid)))
-                                        width=(w) height=(h) alt=(l.name.as_str()) {}
-                                }
+                                (product_image(l))
                                 div class="module-label" { (l.name.clone()) }
                                 div class="shop-card-price" { (fmt_price(l.price, currency)) }
                             }
@@ -182,10 +193,7 @@ pub fn product_detail(lang: Language, store: Option<&Store>, l: &Listing) -> Pre
     html! {
         div class="shop-product" {
             div class="card shop-product-detail" {
-                @if let (Some(mid), Some(w), Some(h)) = (l.media_id, l.media_width, l.media_height) {
-                    img src=(maud::PreEscaped(media_href(mid)))
-                        width=(w) height=(h) alt=(l.name.as_str()) {}
-                }
+                (product_image(l))
                 h1 { (l.name.clone()) }
                 @if !l.description.is_empty() {
                     p class="shop-product-desc" { (l.description.clone()) }
@@ -206,31 +214,37 @@ pub fn product_detail(lang: Language, store: Option<&Store>, l: &Listing) -> Pre
     }
 }
 
-/// The no-such-product 404 body (`c=product` unknown / hidden /
-/// other-store id): the message + the back link.
-pub fn product_missing(lang: Language, store: Option<&Store>) -> Pre {
+/// The shared 404 fragment: the "404" heading, the localized message,
+/// the back link (the target + the copy vary per arm).
+fn not_found(msg: &str, back_href: &str, back: &str) -> Pre {
     html! {
         div class="shop-404" {
             h1 { "404" }
-            p { (t(lang, "No such product.", "ไม่พบสินค้านี้.")) }
-            a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
-                (t(lang, "Back to products", "กลับหน้าสินค้าทั้งหมด"))
+            p { (msg.to_string()) }
+            a class="btn-ghost" href=(maud::PreEscaped(back_href.to_string())) {
+                (back.to_string())
             }
         }
     }
 }
 
+/// The no-such-product 404 body (`c=product` unknown / hidden /
+/// other-store id): the message + the back link.
+pub fn product_missing(lang: Language, store: Option<&Store>) -> Pre {
+    not_found(
+        t(lang, "No such product.", "ไม่พบสินค้านี้."),
+        &products_href(store),
+        t(lang, "Back to products", "กลับหน้าสินค้าทั้งหมด"),
+    )
+}
+
 /// The unknown-`c` 404 body: the message + the home link.
 pub fn screen_missing(lang: Language, store: Option<&Store>) -> Pre {
-    html! {
-        div class="shop-404" {
-            h1 { "404" }
-            p { (t(lang, "No such screen.", "ไม่พบหน้านี้.")) }
-            a class="btn-ghost" href=(maud::PreEscaped(home_href(store))) {
-                (t(lang, "Back to the store home", "กลับหน้าแรกของร้าน"))
-            }
-        }
-    }
+    not_found(
+        t(lang, "No such screen.", "ไม่พบหน้านี้."),
+        &home_href(store),
+        t(lang, "Back to the store home", "กลับหน้าแรกของร้าน"),
+    )
 }
 
 /// The products table fragment — the kept `myshop-table*` list-table

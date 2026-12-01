@@ -1,8 +1,7 @@
-//! MyShop's domain models — the spec §5 table descriptors + domain types.
-//!
-//! Currently: the `shop` module placeholder (ticket 06 fills it with the
-//! eight table descriptors: `stores`, `products`, `store_products`,
+//! MyShop's domain models (spec §5) — the `shop` module's eight table
+//! descriptors + domain types (`stores`, `products`, `store_products`,
 //! `storefront_media`, `orders`, `order_items`, `checkout_sessions`,
-//! `theme_settings`).
+//! `theme_settings`; myshop-port ticket 06), plus the shared
+//! `product_image` media generator seam (ticket 09).
 
 pub mod shop;
