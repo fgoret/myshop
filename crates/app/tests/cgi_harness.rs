@@ -12,7 +12,9 @@ mod wire;
 
 use common::database::connection::{Database, DbConfig};
 use core::coreutils::myshop_site::MyshopSite;
+use core::models::shop::product_image::{product_image_bytes, sha256_hex};
 use core::models::shop::store::{store_table, Store};
+use core::models::shop::storefront_media::StorefrontMedia;
 use core::models::shop::theme_settings::ThemeSettings;
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
@@ -500,5 +502,340 @@ fn the_storefront_pins_the_seeded_per_store_theme_on_the_live_census() {
     assert!(
         body.contains(r#"<div class="header-title">Port 08 No Theme</div>"#),
         "the no-settings store label: {body}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Ticket 09 spawn pins (spec §8) — the storefront read surface against the
+// seeded `test-myshop` census (5 stores × 24 products; store 1 is the
+// default, `altura`, THB; media row 1 is `media/altura/product-00.png`,
+// `image/png`, 640×480; product 1 is "Table Lamp", ฿150.00).
+// Graceful skip when the local MySQL socket is down (the spider7 live-test
+// convention): `test-myshop` stays seeded after ticket 07's mock census
+// test.
+// ---------------------------------------------------------------------------
+
+/// Connect to the seeded census schema; `None` (with a note) when the local
+/// MySQL socket is down — the graceful-skip convention the ticket 08 live
+/// pin above uses.
+fn census_db() -> Option<(String, Database)> {
+    let test_db = MyshopSite::Local.test_db_name();
+    match Database::connect(&DbConfig::test(&test_db)) {
+        Ok(d) => Some((test_db, d)),
+        Err(e) => {
+            eprintln!("live MySQL unavailable ({e}); skipping the ticket 09 storefront spawn pin");
+            None
+        }
+    }
+}
+
+/// Ticket 09 spawn pin (spec §8 "storefront home", default store): absent
+/// `s=` resolves the default store (`altura`) — the themed banner (store
+/// name, business name, currency) and the featured grid's first-8 boundary
+/// (cards 1–8 in `sort_order` with the store-scoped product hrefs and the
+/// `c=media` image URLs; card 9 absent from the home).
+#[test]
+fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    // The census invariant the media bytes pin below rests on: media row 1
+    // is the default store's product-00 image.
+    let media = StorefrontMedia::find(&mut db, 1, &HashSet::new())
+        .expect("media row read")
+        .expect("media row 1 seeded");
+    assert_eq!(
+        media.storage_key, "media/altura/product-00.png",
+        "the census storage_key pin"
+    );
+
+    let out = spawn_cgi(Some("m=shop&c=home"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="altura">"#),
+        "the default store's pinned theme: {body}"
+    );
+    assert!(
+        body.contains("<h1>Altura Home Goods</h1>")
+            && body.contains("Altura Goods Co.")
+            && body.contains(r#"class="shop-currency">THB"#),
+        "the store banner (name, business name, currency): {body}"
+    );
+    // The featured grid: the first 8 listings in `sort_order`, each a
+    // launcher card with the store-scoped product href + the `c=media`
+    // image URL (640×480) + the price.
+    for pid in 1..=8 {
+        assert!(
+            body.contains(&format!(r#"href="?m=shop&c=product&id={pid}&s=altura""#)),
+            "card {pid} href: {body}"
+        );
+    }
+    assert!(
+        body.contains(r#"src="?m=shop&c=media&id=1""#)
+            && body.contains(r#"width="640" height="480""#),
+        "the card image through the media route: {body}"
+    );
+    assert!(
+        body.contains("฿150.00"),
+        "the price in store currency: {body}"
+    );
+    // The first-8 boundary: listing 9 is on the products screen, not here.
+    assert!(
+        !body.contains(r#"href="?m=shop&c=product&id=9&s=altura""#),
+        "the 9th listing stays off the home: {body}"
+    );
+}
+
+/// Ticket 09 spawn pin (spec §8 "storefront home", per-store): an
+/// explicit `s=` re-scopes the whole surface — the store's own theme,
+/// banner, and the store-scoped card hrefs (product ids are the store's
+/// own listing); an unknown `s=` falls back to the default store.
+#[test]
+fn the_explicit_store_home_re_scopes_the_surface_and_unknown_s_falls_back() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=shop&c=home&s=sundial"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="sundial">"#),
+        "s=sundial pins its own theme: {body}"
+    );
+    assert!(
+        body.contains("<h1>Sundial Coffee Roasters</h1>") && body.contains("Sundial Roasting Co."),
+        "the sundial banner: {body}"
+    );
+    // Sundial's listing starts at product 25 (its own media row 25).
+    assert!(
+        body.contains(r#"href="?m=shop&c=product&id=25&s=sundial""#)
+            && body.contains(r#"src="?m=shop&c=media&id=25""#),
+        "the store-scoped cards: {body}"
+    );
+    assert!(
+        !body.contains(r#"href="?m=shop&c=product&id=1&s=sundial""#)
+            && !body.contains("Table Lamp"),
+        "altura's products stay off the sundial home: {body}"
+    );
+
+    // Unknown `s=` → the default store (spec §3.1).
+    let out = spawn_cgi(Some("m=shop&c=home&s=nosuchstore"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"data-theme="altura""#) && body.contains("Altura Home Goods"),
+        "unknown s= resolves the default store: {body}"
+    );
+}
+
+/// Ticket 09 spawn pin (spec §8 "products"): all 24 visible listings in
+/// `sort_order` — the simple one-shot list (the census volume is under
+/// the ADR-0010 chunk size; the ticket-09 rendering call), each row the
+/// store-scoped detail href + the store-currency price.
+#[test]
+fn the_products_screen_lists_all_twenty_four_visible_in_sort_order() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=shop&c=products"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"class="myshop-table-grid""#),
+        "the list-table region: {body}"
+    );
+    for pid in 1..=24 {
+        assert!(
+            body.contains(&format!(r#"href="?m=shop&c=product&id={pid}&s=altura""#)),
+            "listing {pid} href: {body}"
+        );
+    }
+    let links = body.matches(r#"class="shop-product-link""#).count();
+    assert_eq!(links, 24, "exactly the 24 visible listings: {body}");
+    // `sort_order` is the wire order: listing 1 ("Table Lamp") renders
+    // before listing 24 ("Sideboard").
+    let lamp = body
+        .find(r#"href="?m=shop&c=product&id=1&s=altura""#)
+        .expect("listing 1 present");
+    let sideboard = body
+        .find(r#"href="?m=shop&c=product&id=24&s=altura""#)
+        .expect("listing 24 present");
+    assert!(lamp < sideboard, "sort_order order on the wire");
+    assert!(body.contains("฿150.00"), "the store-currency price: {body}");
+}
+
+/// Ticket 09 spawn pin (spec §8 "search"): the store-scoped `LIKE` over
+/// name + description — `q=lamp` hits exactly "Table Lamp" (and the
+/// schema `ci` collation makes `q=LAMP` the same hit), `q=zzzz` misses to
+/// the empty state, an absent `q` is the full listing, and the search is
+/// store-scoped (`s=sundial&q=lamp` misses). The GET form echoes the query.
+#[test]
+fn the_search_pins_the_store_scoped_like_hits_and_the_miss() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=shop&c=search&q=lamp"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"href="?m=shop&c=product&id=1&s=altura""#)
+            && body.contains("Table Lamp")
+            && body.contains("฿150.00"),
+        "q=lamp hits the one lamp: {body}"
+    );
+    let links = body.matches(r#"class="shop-product-link""#).count();
+    assert_eq!(links, 1, "exactly one hit: {body}");
+    assert!(
+        !body.contains("No products found"),
+        "the hit renders the row, not the empty state: {body}"
+    );
+    // The schema's `ci` collation: the same hit, different case.
+    let out = spawn_cgi(Some("m=shop&c=search&q=LAMP"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"href="?m=shop&c=product&id=1&s=altura""#),
+        "case-insensitive hit: {body}"
+    );
+    // The form echoes the query (the GET-form shape, research 03(b)).
+    assert!(
+        body.contains(r#"name="q" type="text" value="LAMP""#),
+        "the query echoes into the form: {body}"
+    );
+
+    // Miss: the empty state, no rows.
+    let out = spawn_cgi(Some("m=shop&c=search&q=zzzz"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("No products found"),
+        "the miss empty state: {body}"
+    );
+    let links = body.matches(r#"class="shop-product-link""#).count();
+    assert_eq!(links, 0, "no rows on the miss: {body}");
+
+    // Store scoping: "lamp" exists only in the default store's listing.
+    let out = spawn_cgi(Some("m=shop&c=search&s=sundial&q=lamp"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("No products found")
+            && !body.contains(r#"href="?m=shop&c=product&id=1&s=sundial""#),
+        "the search is store-scoped: {body}"
+    );
+
+    // Absent `q`: the full listing (the source's `find("")` = everything).
+    let out = spawn_cgi(Some("m=shop&c=search"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    let links = body.matches(r#"class="shop-product-link""#).count();
+    assert_eq!(links, 24, "absent q is the full listing: {body}");
+}
+
+/// Ticket 09 spawn pin (spec §8 "product"): the detail — the `c=media`
+/// image URL (640×480), the name, the store-currency price, the
+/// add-to-cart CTA (the ticket-10 `do_add` target, store-scoped), and the
+/// back link. Unknown / other-store `id` → the 404 page.
+#[test]
+fn the_product_detail_pins_the_image_price_and_the_add_to_cart_cta() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=shop&c=product&id=1"), &db_env);
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        body.contains("<h1>Table Lamp</h1>"),
+        "the product name: {body}"
+    );
+    assert!(
+        body.contains(r#"src="?m=shop&c=media&id=1""#)
+            && body.contains(r#"width="640" height="480""#),
+        "the image through the media route: {body}"
+    );
+    assert!(
+        body.contains(r#"class="shop-product-price">฿150.00"#),
+        "the price in the store currency: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=shop&c=cart&a=do_add&id=1&s=altura""#)
+            && body.contains("Add to cart"),
+        "the add-to-cart CTA targets do_add, store-scoped: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=shop&c=products&s=altura""#),
+        "the back link: {body}"
+    );
+
+    // Unknown product → the 404 page (never a 500).
+    let out = spawn_cgi(Some("m=shop&c=product&id=9999"), &db_env);
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
+    assert!(body.contains("No such product."), "the 404 arm: {body}");
+
+    // Another store's product id → the same 404 (store-scoped resolution).
+    let out = spawn_cgi(Some("m=shop&c=product&s=sundial&id=1"), &db_env);
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
+    assert!(
+        body.contains("No such product."),
+        "store-scoped 404: {body}"
+    );
+}
+
+/// Ticket 09 spawn pin (spec §8 "media (binary)"): the `c=media` route
+/// serves the re-derived PNG bytes for the row's `storage_key` under the
+/// row's `mime_type` — the exact bytes are the deterministic generator's
+/// output for the seeded census key (and their `sha256` matches the
+/// row's stored pin). Unknown `id` → the binary 404.
+#[test]
+fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    // The census pin: media row 1 is the default store's product-00.
+    let media = StorefrontMedia::find(&mut db, 1, &HashSet::new())
+        .expect("media row read")
+        .expect("media row 1 seeded");
+    assert_eq!(
+        media.storage_key, "media/altura/product-00.png",
+        "the census storage_key pin"
+    );
+    let expected = product_image_bytes(&media.storage_key);
+    assert_eq!(
+        media.byte_size as usize,
+        expected.len(),
+        "the stored byte_size pin"
+    );
+
+    let out = spawn_cgi(Some("m=shop&c=media&id=1"), &db_env);
+    let (headers, body) = wire::split_out_binary(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers.contains("Content-Type: image/png"),
+        "the row's mime_type: {headers}"
+    );
+    assert_eq!(
+        body, expected,
+        "the wire bytes are the generator's output for the seeded storage_key"
+    );
+    assert_eq!(sha256_hex(&body), media.sha256, "the stored sha256 pin");
+
+    // Unknown media row → the binary 404.
+    let out = spawn_cgi(Some("m=shop&c=media&id=9999"), &db_env);
+    let (headers, _body) = wire::split_out_binary(out);
+    assert!(
+        headers.starts_with("Status: 404\r\n"),
+        "the media 404: {headers}"
     );
 }

@@ -41,6 +41,27 @@ pub fn assert_status_404(out: std::process::Output) {
     assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
 }
 
+/// Assert the spawn output exited 0 and split stdout into `(headers,
+/// raw-body-bytes)` on the blank-line separator — the binary twin of
+/// [`split_out`] for the routes that serve raw bytes (the storefront
+/// `c=media` image route, ticket 09): the headers are a lossy-UTF-8
+/// string, the body keeps its exact bytes.
+pub fn split_out_binary(out: std::process::Output) -> (String, Vec<u8>) {
+    assert!(
+        out.status.success(),
+        "binary should exit 0; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = out.stdout;
+    let sep = b"\r\n\r\n";
+    let idx = stdout
+        .windows(sep.len())
+        .position(|w| w == sep)
+        .expect("stdout has a blank-line separator between headers and body");
+    let headers = String::from_utf8_lossy(&stdout[..idx]).into_owned();
+    (headers, stdout[idx + sep.len()..].to_vec())
+}
+
 /// Assert a 302 redirect carrying exactly the given `Location` header value.
 /// Line-matched (not a suffix of the header block) so the assertion still
 /// holds when a `Set-Cookie` line follows the `Location`.
