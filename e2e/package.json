@@ -1,0 +1,11 @@
+{
+  "name": "myshop-e2e",
+  "private": true,
+  "description": "Playwright browser e2e for myshop.cgi against the real local Apache (myshop-port 15). Pinned to @playwright/test ~1.63 because this box's cached browser is chromium-1243 — exactly 1.63.x's expected revision — so `npm install` is zero-download for browsers (a newer pin would fetch a ~150 MB chromium). See playwright.config.ts for the full rationale.",
+  "devDependencies": {
+    "@playwright/test": "~1.63"
+  },
+  "scripts": {
+    "test": "playwright test"
+  }
+}
