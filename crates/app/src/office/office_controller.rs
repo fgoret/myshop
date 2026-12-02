@@ -742,6 +742,15 @@ mod tests {
     /// 404 arm.
     #[test]
     fn the_c_dispatch_defaults_to_home_and_404s_unknown_controllers() {
+        // The process-env guard (the request-env `MYSHOP_DB_NAME` below
+        // documents the CGI shape but `open_db` reads the process env):
+        // every arm — the home / settings / themes reads and the
+        // products writes, `do_delete&id=1` included — lands on the
+        // genuine no-DB sentinel, never a live schema (ticket 15's
+        // census on the production `myshop` made the unguarded arm
+        // load-bearing: `do_delete&id=1` would delete listing 1 for
+        // real on every `cargo test`).
+        let _no_db = NoDbEnv::new();
         assert_eq!(
             status_of(&OfficeController::dispatch(&spawn("m=office", &[]))),
             200,
