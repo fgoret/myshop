@@ -14,6 +14,7 @@ use common::database::connection::{Database, DbConfig};
 use core::coreutils::myshop_site::MyshopSite;
 use core::models::shop::order::Order;
 use core::models::shop::order_item::{order_item_table, OrderItem, ORDER_ID};
+use core::models::shop::product::image_reference_id;
 use core::models::shop::product_image::{product_image_bytes, sha256_hex};
 use core::models::shop::store::{store_table, Store};
 use core::models::shop::storefront_media::StorefrontMedia;
@@ -585,7 +586,7 @@ fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
         );
     }
     assert!(
-        body.contains(r#"src="?m=shop&c=media&id=1""#)
+        body.contains(r#"src="?m=shop&c=media&id=1"#)
             && body.contains(r#"width="640" height="480""#),
         "the card image through the media route: {body}"
     );
@@ -625,7 +626,7 @@ fn the_explicit_store_home_re_scopes_the_surface_and_unknown_s_falls_back() {
     // Sundial's listing starts at product 25 (its own media row 25).
     assert!(
         body.contains(r#"href="?m=shop&c=product&id=25&s=sundial""#)
-            && body.contains(r#"src="?m=shop&c=media&id=25""#),
+            && body.contains(r#"src="?m=shop&c=media&id=25"#),
         "the store-scoped cards: {body}"
     );
     assert!(
@@ -985,7 +986,7 @@ fn do_add_classic_wires_the_session_and_the_line_lands_on_the_cart_page() {
         "the htmx swap target region: {body}"
     );
     assert!(
-        body.contains(r#"src="?m=shop&c=media&id=1""#)
+        body.contains(r#"src="?m=shop&c=media&id=1"#)
             && body.contains(r#"href="?m=shop&c=product&id=1&s=altura">Table Lamp"#),
         "the line's image + name: {body}"
     );
@@ -1986,10 +1987,13 @@ fn do_add_unknown_product_flashes_and_creates_no_line() {
 // ---------------------------------------------------------------------------
 
 /// Clear any stray `port12tmp` rows (a previously interrupted run), and
-/// create + return the throwaway published store the ticket 12 write pins
-/// use (its `theme_settings` row is created by the first `do_select` —
-/// the upsert's create arm).
-fn theme_throwaway_store(db: &mut Database) -> Store {
+/// create + return the throwaway published store the office write pins
+/// use (ticket 12's theme pick: its `theme_settings` row is created by
+/// the first `do_select` — the upsert's create arm; ticket 13's product
+/// CRUD: its `store_products` / `products` / `storefront_media` rows are
+/// the pins' deltas, cleared by the pin's cleanup). The census rows stay
+/// untouched; the slug is the ticket-12 byte pin (`port12tmp`).
+fn office_throwaway_store(db: &mut Database) -> Store {
     // An earlier interrupted run's stray rows are cleared first (the pin
     // stays re-runnable on the working `test-myshop` schema).
     let pre = db
@@ -1997,6 +2001,9 @@ fn theme_throwaway_store(db: &mut Database) -> Store {
         .unwrap()
         .and_then(|v| v.parse::<i32>().ok());
     if let Some(old_id) = pre {
+        // The ticket-13 delta rows first (the listings' products +
+        // media outlive the store row).
+        delete_office_products(db, old_id);
         if let Some(ts_id) = db
             .single(&format!(
                 "select id from theme_settings where store_id = {old_id}"
@@ -2023,6 +2030,7 @@ fn theme_throwaway_store(db: &mut Database) -> Store {
 /// Delete the throwaway store's `theme_settings` row (when present) + the
 /// store itself.
 fn delete_throwaway_store(db: &mut Database, store_id: i32) {
+    delete_office_products(db, store_id);
     if let Some(ts) =
         ThemeSettings::find_by_store(db, store_id, &HashSet::new()).expect("the theme row read")
     {
@@ -2033,6 +2041,34 @@ fn delete_throwaway_store(db: &mut Database, store_id: i32) {
     store_table()
         .delete_record(db, store_id)
         .expect("the throwaway store deletes");
+}
+
+/// Delete the office product pins' delta rows on the throwaway store
+/// (the ticket-13 created products + their placeholder media + their
+/// listings — hard deletes: the pins' write stays out of the census
+/// schema, the way the ticket-12 pins restore their store row).
+fn delete_office_products(db: &mut Database, store_id: i32) {
+    let sps = db
+        .named_query(
+            &format!("select id, product_id from store_products where store_id = {store_id}"),
+            0,
+        )
+        .expect("the listings read");
+    for sp in &sps {
+        let sp_id = sp.get_int("id").expect("the listing id");
+        let pid = sp.get_int("product_id").expect("the product id");
+        if let Ok(Some(image)) = db.single(&format!("select image from products where id = {pid}"))
+        {
+            if let Some(mid) = image_reference_id(&image) {
+                db.execute(&format!("delete from storefront_media where id = {mid}"))
+                    .ok();
+            }
+        }
+        db.execute(&format!("delete from products where id = {pid}"))
+            .ok();
+        db.execute(&format!("delete from store_products where id = {sp_id}"))
+            .ok();
+    }
 }
 
 /// Ticket 12 spawn pin (spec §8 "office shell + store switcher", live
@@ -2338,7 +2374,7 @@ fn the_office_theme_do_select_upserts_theme_settings_and_flashes() {
     let sessions = cart_sessions_dir("office_theme_select");
 
     // The throwaway store (the create arm starts from no settings row).
-    let tmp = theme_throwaway_store(&mut db);
+    let tmp = office_throwaway_store(&mut db);
     let tmp_id = tmp.id;
 
     // The live picker: `default` current (the house fallback — the
@@ -2525,5 +2561,741 @@ fn the_office_theme_do_select_upserts_theme_settings_and_flashes() {
     );
 
     // The throwaway store (its `theme_settings` row too) goes away.
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+/// The ticket-13 write pins' shared delta: the classic create of the
+/// throwaway store's demo product, through the office `do_save` —
+/// returning the fresh `products` / `store_products` /
+/// `storefront_media` ids + the guest session id (each test cleans up
+/// via [`delete_throwaway_store`]).
+fn office_create_demo_product(
+    db: &mut Database,
+    db_env: &str,
+    sessions: &str,
+) -> (i32, i32, i32, String) {
+    let out = spawn_cgi_post(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        "name=Demo%20Mug&description=A%20demo%20mug&price=99.50&is_visible=1&sort_order=7",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(
+        headers.starts_with("Status: 302\r\n"),
+        "the classic create redirects: {headers}"
+    );
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=office&c=products&s=port12tmp"),
+        "the create bounces back to the store-scoped list: {headers}"
+    );
+    let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+    let pid = db
+        .single("select id from products where name = 'Demo Mug'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created product row");
+    let sp_id = db
+        .single(&format!(
+            "select id from store_products where product_id = {pid}"
+        ))
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created listing row");
+    let mid = image_reference_id(
+        &db.single(&format!("select image from products where id = {pid}"))
+            .unwrap()
+            .expect("the product's media reference"),
+    )
+    .expect("the reference ids the media row");
+    (pid, sp_id, mid, cookie)
+}
+
+// The office product CRUD pins (ticket 13). The reads ride the census
+// (the `altura` store's 24 listings); the writes ride the throwaway
+// store, cleaned up via [`delete_throwaway_store`].
+//
+// Cross-surface: the office writes must show on the storefront's next
+// render.
+
+#[test]
+fn the_office_products_list_pins_the_dynamic_table_first_page() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        body.contains(r#"<html lang="en" data-theme="default">"#),
+        "the office ships the light theme: {body}"
+    );
+
+    // The ADR-0010 first page: the container + the bare (collapsed)
+    // selector form + the scroll region + the sticky header + the
+    // rows + the end marker (the 24-row census set is under the 50
+    // chunk size) + the sticky footer.
+    assert!(
+        body.contains(r##"<div id="product-list" class="myshop-table">"##)
+            && body.contains(
+                r##"<form id="product-list-selector" class="myshop-selector" method="get" action="myshop.cgi" hx-get="?m=office&c=products&s=altura" hx-target="#product-list"></form>"##
+            )
+            && body.contains(r#"<div class="myshop-table-scroll">"#),
+        "the container + the bare selector form + the scroll region: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"<thead class="myshop-table-head"><tr><th>Product</th><th class="num">Price</th><th>Visible</th><th class="num">Sort</th><th>Actions</th></tr></thead>"#
+        ),
+        "the header row: {body}"
+    );
+    assert_eq!(
+        body.matches(r#"class="myshop-row""#).count(),
+        24,
+        "the census store's 24 listings render in the one request: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"<tr id="myshop-table-sentinel" class="myshop-sentinel myshop-sentinel-end"><td colspan="5"></td></tr>"#
+        )
+            && !body.contains("&offset="),
+        "the short first page carries the end marker, no continuing sentinel: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"</tbody><tfoot><tr class="myshop-table-foot"><td colspan="5"><a class="btn-primary myshop-add-btn" href="?m=office&c=products&a=do_new&s=altura">Add product</a></td></tr></tfoot>"#
+        ),
+        "the sticky footer's add link: {body}"
+    );
+
+    // The first row (listing 1 -> the census product 1 "Table Lamp",
+    // THB 150.00, media 1): the storefront media thumbnail, the
+    // price, the visibility, the sort order, the edit link + the
+    // htmx delete form.
+    assert!(
+        body.contains(
+            r#"<img class="office-product-thumb" src="?m=shop&c=media&id=1" width="48" height="36" alt="Table Lamp""#
+        )
+            && body.contains(
+                r#"<td class="num"><span class="num">฿150.00</span></td><td>Visible</td><td class="num">0</td>"#
+            ),
+        "the census row-1 cells: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"<a class="office-edit-link" href="?m=office&c=products&a=do_new&id=1&s=altura">Edit</a>"#
+        )
+            && body.contains(
+                r##"<form method="post" action="?m=office&c=products&a=do_delete&id=1&s=altura" hx-post="?m=office&amp;c=products&amp;a=do_delete&amp;id=1&amp;s=altura" hx-target="#product-list" hx-swap="outerHTML">"##
+            )
+            && body.contains(r#"<button type="submit" class="btn-ghost office-delete-btn">Delete</button>"#),
+        "the row's edit link + delete form: {body}"
+    );
+}
+
+#[test]
+fn the_office_products_list_shell_and_chunk_arms_follow_the_adr_0010_contract() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+
+    // The shell arm (the selector form's htmx answer — no offset):
+    // the container's inner content, the offset-0 sentinel, zero rows.
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env), ("HTTP_HX_REQUEST", "true")],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        body.starts_with(
+            r##"<form id="product-list-selector" class="myshop-selector" method="get" action="myshop.cgi" hx-get="?m=office&c=products&s=altura" hx-target="#product-list"></form>"##
+        )
+            && body.contains(
+                r##"<tr id="myshop-table-sentinel" class="myshop-sentinel" hx-get="?m=office&c=products&s=altura&offset=0" hx-trigger="intersect" hx-target="#myshop-table-sentinel" hx-swap="outerHTML"><td colspan="5">…</td></tr>"##
+            )
+            && body.matches(r#"class="myshop-row""#).count() == 0,
+        "the shell: the selector + the offset-0 sentinel, no rows: {body}"
+    );
+
+    // The chunk-0 arm (the htmx request with the offset): the full
+    // row set + the end marker.
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=altura&offset=0"),
+        &[("MYSHOP_DB_NAME", db_env), ("HTTP_HX_REQUEST", "true")],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert_eq!(
+        body.matches(r#"class="myshop-row""#).count(),
+        24,
+        "the chunk-0 rows: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"<tr id="myshop-table-sentinel" class="myshop-sentinel myshop-sentinel-end"><td colspan="5"></td></tr>"#
+        )
+            && !body.contains("&offset="),
+        "the short chunk ends with the end marker: {body}"
+    );
+
+    // The past-end arm: the end marker alone.
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=altura&offset=50"),
+        &[("MYSHOP_DB_NAME", db_env), ("HTTP_HX_REQUEST", "true")],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert_eq!(
+        body_without_stats(&body),
+        r#"<tr id="myshop-table-sentinel" class="myshop-sentinel myshop-sentinel-end"><td colspan="5"></td></tr>"#,
+        "the past-end chunk is the end marker: {body}"
+    );
+}
+
+#[test]
+fn the_office_product_form_pins_the_create_and_the_edit_prefill() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+
+    // The create arm: the blank prefill.
+    let out = spawn_cgi(
+        Some("m=office&c=products&a=do_new&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        body.contains(r#"<div id="product-region">"#)
+            && body.contains(r#"<h2>New product</h2>"#)
+            && body.contains(
+                r##"action="?m=office&c=products&a=do_save&s=altura" hx-post="?m=office&amp;c=products&amp;a=do_save&amp;s=altura" hx-target="#product-region""##
+            )
+            && body.contains(r#"name="name" type="text" value="" maxlength="255""#)
+            && body.contains(r#"name="description" rows="3"></textarea>"#)
+            && body.contains(r#"name="price" type="text" value="" placeholder="0.00""#)
+            && body.contains(r#"name="sort_order" type="number" value="0" min="0""#)
+            && body.contains(r##"name="is_visible" value="1"></input>Show on the storefront"##)
+            && body.contains(r#"<button class="btn-primary" type="submit">Save product</button>"#),
+        "the blank create form: {body}"
+    );
+
+    // The edit prefill (the census listing 1 / product 1).
+    let out = spawn_cgi(
+        Some("m=office&c=products&a=do_new&id=1&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"<h2>Edit product</h2>"#)
+            && body.contains(
+                r#"action="?m=office&c=products&a=do_save&id=1&s=altura" hx-post="?m=office&amp;c=products&amp;a=do_save&amp;id=1&amp;s=altura""#
+            )
+            && body.contains(r#"name="name" type="text" value="Table Lamp" maxlength="255""#)
+            && body.contains(
+                r#"rows="3">Table Lamp. Hand-finished home goods for bright, quiet rooms. A customer favorite.</textarea>"#
+            )
+            && body.contains(r#"name="price" type="text" value="150.00" placeholder="0.00""#)
+            && body.contains(r#"name="sort_order" type="number" value="0" min="0""#)
+            && body.contains(r##"name="is_visible" value="1" checked></input>Show on the storefront"##),
+        "the edit prefill: {body}"
+    );
+}
+
+#[test]
+fn the_office_product_do_save_create_writes_the_rows_and_shows_on_the_storefront() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_product_create");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    let out = spawn_cgi_post(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        "name=Demo%20Mug&description=A%20demo%20mug&price=99.50&is_visible=1&sort_order=7",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let id = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &id).contains("Product created."),
+        "the flash lands in the session: {id}"
+    );
+
+    // The product row: the media reference + the census billing
+    // shape + the price as stored (major units, scale 2).
+    let pid = db
+        .single("select id from products where name = 'Demo Mug'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created product row");
+    assert_eq!(
+        db.single("select count(*) from products where name = 'Demo Mug'")
+            .unwrap()
+            .as_deref(),
+        Some("1"),
+        "exactly one product row"
+    );
+    let p = db
+        .named_query(&format!("select * from products where id = {pid}"), 0)
+        .unwrap();
+    let p = p.into_iter().next().expect("the product row");
+    let mid = db
+        .single(&format!(
+            "select id from storefront_media where store_id = {tmp_id}"
+        ))
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the media id");
+    assert_eq!(
+        p.get_string("image").unwrap(),
+        format!("storefront-media:{mid}"),
+        "the image reference"
+    );
+    assert_eq!(
+        p.get_string("billing").unwrap(),
+        "one-time",
+        "the census billing shape"
+    );
+    assert_eq!(p.get_string("price").unwrap(), "99.50");
+
+    // The media row: the deterministic placeholder's pins.
+    let m = db
+        .named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap();
+    let m = m.into_iter().next().expect("the media row");
+    let key = format!("media/port12tmp/office-{pid}.png");
+    let bytes = product_image_bytes(&key);
+    assert_eq!(m.get_string("storage_key").unwrap(), key);
+    assert_eq!(
+        m.get_string("original_name").unwrap(),
+        format!("office-{pid}.png")
+    );
+    assert_eq!(m.get_string("mime_type").unwrap(), "image/png");
+    assert_eq!(m.get_string("slot").unwrap(), "product");
+    assert_eq!(m.get_int("width").unwrap(), 640);
+    assert_eq!(m.get_int("height").unwrap(), 480);
+    assert_eq!(
+        m.get_int("byte_size").unwrap() as usize,
+        bytes.len(),
+        "the placeholder's byte size"
+    );
+    assert_eq!(
+        m.get_string("sha256").unwrap(),
+        sha256_hex(&bytes),
+        "the placeholder's hash"
+    );
+    assert_eq!(m.get_string("alt_text").unwrap(), "Demo Mug");
+    assert!(m.opt_datetime("deleted_at").unwrap().is_none());
+
+    // The listing: the link + the visibility / the sort / the seo
+    // denormalizations.
+    let sp = db
+        .named_query(
+            &format!("select * from store_products where product_id = {pid}"),
+            0,
+        )
+        .unwrap();
+    let sp = sp.into_iter().next().expect("the listing row");
+    assert_eq!(sp.get_int("store_id").unwrap(), tmp_id);
+    assert!(sp.get_boolean("is_visible").unwrap());
+    assert_eq!(sp.get_int("sort_order").unwrap(), 7);
+    assert!(sp.opt_string("external_slug").unwrap().is_none());
+    assert_eq!(sp.get_string("seo_title").unwrap(), "Demo Mug");
+    assert_eq!(sp.get_string("seo_description").unwrap(), "A demo mug");
+
+    // Cross-surface: the office list re-render carries the row (the
+    // thumbnail, the price, the visibility, the sort order).
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("Demo Mug")
+            && body.contains(r#"<span class="num">$99.50</span>"#)
+            && body.contains(r#"<td>Visible</td><td class="num">7</td>"#)
+            && body.contains(r#"src="?m=shop&c=media&id="#),
+        "the created product on the office list: {body}"
+    );
+    // ...and the storefront's next render shows it.
+    let out = spawn_cgi(
+        Some("m=shop&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(&format!(
+            r#"href="?m=shop&c=product&id={pid}&s=port12tmp">Demo Mug"#
+        )) && body.contains(r#"<span class="num">$99.50</span>"#),
+        "the created product on the storefront: {body}"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+#[test]
+fn the_office_product_do_save_edit_updates_the_product_and_the_listing() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_product_edit");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+    let (pid, sp_id, mid, cookie) = office_create_demo_product(&mut db, db_env, &sessions);
+    let cookie = format!("mshop={cookie}");
+    let env = [
+        ("MYSHOP_DB_NAME", db_env),
+        ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ("HTTP_COOKIE", &cookie),
+    ];
+
+    // The edit: renamed, re-priced, re-sorted, and delisted (the
+    // checkbox's absence in the POST).
+    let out = spawn_cgi_post(
+        &format!("m=office&c=products&a=do_save&id={sp_id}&s=port12tmp"),
+        "name=Renamed%20Mug&description=An%20updated%20demo%20mug&price=42.00&sort_order=9",
+        &env,
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        session_file(&sessions, &cookie[6..]).contains("Product saved."),
+        "the flash lands in the session"
+    );
+
+    // The product updated; the media reference untouched.
+    let p = db
+        .named_query(&format!("select * from products where id = {pid}"), 0)
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the product row");
+    assert_eq!(p.get_string("name").unwrap(), "Renamed Mug");
+    assert_eq!(p.get_string("price").unwrap(), "42.00");
+    assert_eq!(
+        p.get_string("image").unwrap(),
+        format!("storefront-media:{mid}")
+    );
+    // The listing: delisted, re-sorted, the seo denormalization.
+    let sp = db
+        .named_query(
+            &format!("select * from store_products where id = {sp_id}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the listing row");
+    assert!(!sp.get_boolean("is_visible").unwrap());
+    assert_eq!(sp.get_int("sort_order").unwrap(), 9);
+    assert_eq!(sp.get_string("seo_title").unwrap(), "Renamed Mug");
+    // The media row: untouched.
+    let m = db
+        .named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the media row");
+    assert!(m.opt_datetime("deleted_at").unwrap().is_none());
+
+    // Cross-surface: the office list shows the hidden row; the
+    // storefront drops the delisted product.
+    let out = spawn_cgi(
+        Some("m=office&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("Renamed Mug") && body.contains(r#"<td>Hidden</td><td class="num">9</td>"#),
+        "the edited product on the office list: {body}"
+    );
+    let out = spawn_cgi(
+        Some("m=shop&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        !body.contains("Renamed Mug"),
+        "the delisted product drops off the storefront: {body}"
+    );
+
+    // The visibility toggle back on: the checkbox's presence.
+    let out = spawn_cgi_post(
+        &format!("m=office&c=products&a=do_save&id={sp_id}&s=port12tmp"),
+        "name=Renamed%20Mug&description=An%20updated%20demo%20mug&price=42.00&is_visible=1&sort_order=9",
+        &env,
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(
+        headers.starts_with("Status: 302\r\n"),
+        "the re-list redirects: {headers}"
+    );
+    let out = spawn_cgi(
+        Some("m=shop&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("Renamed Mug") && body.contains("42.00"),
+        "the re-listed product back on the storefront: {body}"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+#[test]
+fn the_office_product_do_delete_removes_the_rows_and_soft_deletes_the_media() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_product_delete");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+    let (pid, sp_id, mid, cookie) = office_create_demo_product(&mut db, db_env, &sessions);
+    let cookie = format!("mshop={cookie}");
+    let key = format!("media/port12tmp/office-{pid}.png");
+    let bytes = product_image_bytes(&key);
+
+    // The classic delete.
+    let out = spawn_cgi_post(
+        &format!("m=office&c=products&a=do_delete&id={sp_id}&s=port12tmp"),
+        "",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        session_file(&sessions, &cookie[6..]).contains("Product deleted."),
+        "the flash lands in the session"
+    );
+
+    // The rows: the listing + the product hard-removed; the media
+    // soft-deleted (the already-pinned URL must keep serving).
+    assert_eq!(
+        db.single(&format!(
+            "select count(*) from store_products where product_id = {pid}"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("0"),
+        "the listing row removed"
+    );
+    assert!(
+        db.single(&format!("select id from products where id = {pid}"))
+            .unwrap()
+            .is_none(),
+        "the product row removed"
+    );
+    let m = db
+        .named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the media row");
+    assert!(m.opt_datetime("deleted_at").unwrap().is_some());
+    assert_eq!(m.get_string("storage_key").unwrap(), key);
+
+    // The storefront media route keeps serving the pinned bytes
+    // (it does not read `deleted_at`).
+    let out = spawn_cgi(
+        Some(&format!("m=shop&c=media&id={mid}")),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (headers, img) = wire::split_out_binary(out);
+    assert!(
+        headers.starts_with("Status: 200\r\n") && headers.contains("Content-Type: image/png"),
+        "the pinned media URL still serves: {headers}"
+    );
+    assert_eq!(img, bytes, "the re-derived placeholder bytes");
+
+    // Cross-surface: the storefront drops the product.
+    let out = spawn_cgi(
+        Some("m=shop&c=products&s=port12tmp"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        !body.contains("Demo Mug"),
+        "the deleted product off the storefront: {body}"
+    );
+
+    // The htmx success arm: the empty body + the HX-Redirect
+    // navigation shape (a second created product — the first is
+    // gone, so the name is unique again).
+    let (_pid2, sp2, _mid2, _cookie2) = office_create_demo_product(&mut db, db_env, &sessions);
+    let out = spawn_cgi_post(
+        &format!("m=office&c=products&a=do_delete&id={sp2}&s=port12tmp"),
+        "",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "HX-Redirect: ?m=office&c=products&s=port12tmp"),
+        "the htmx success navigates: {headers}"
+    );
+    assert_eq!(
+        body_without_stats(&body),
+        "",
+        "the htmx success body is empty: {body}"
+    );
+
+    // The htmx failure arm: the unknown listing id -> the flash +
+    // the re-rendered container fragment.
+    let out = spawn_cgi_post(
+        "m=office&c=products&a=do_delete&id=999999&s=port12tmp",
+        "",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the htmx failure does not navigate: {headers}"
+    );
+    assert!(
+        body.contains("No such product.")
+            && body.contains(r##"<div id="product-list" class="myshop-table">"##)
+            && body.contains(r##"class="myshop-sentinel myshop-sentinel-end""##),
+        "the htmx failure re-renders the list with the flash: {body}"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+#[test]
+fn the_office_product_do_save_validation_fails_flash_and_writes_nothing() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_product_validate");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    // The classic failure: the empty name + the negative price ->
+    // the 302 back to the list, the joined flash in the session.
+    let out = spawn_cgi_post(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        "name=&price=-5",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    assert!(
+        headers
+            .split("\r\n")
+            .any(|l| l == "Location: ?m=office&c=products&s=port12tmp"),
+        "the failure bounces back to the list: {headers}"
+    );
+    let id = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &id)
+            .contains("Product name is required. Price must be zero or more."),
+        "the field-ordered flash lands in the session"
+    );
+
+    // The htmx failure: the fragment + the re-prefilled values, no
+    // navigation.
+    let out = spawn_cgi_post(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        "name=&price=abc",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &id),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        !headers.contains("HX-Redirect"),
+        "the failure does not navigate: {headers}"
+    );
+    assert!(
+        body.starts_with(r#"<div id="product-region">"#)
+            && body.contains(
+                r#"<div class="flash-message error">Product name is required. Price must be a number.</div>"#
+            )
+            && body.contains(r#"name="price" type="text" value="abc" placeholder="0.00""#)
+            && body.contains(r#"name="name" type="text" value="" maxlength="255""#),
+        "the failure fragment re-prefills: {body}"
+    );
+
+    // Nothing written: no listings, no media on the store.
+    assert_eq!(
+        db.single(&format!(
+            "select count(*) from store_products where store_id = {tmp_id}"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("0"),
+        "no listing rows"
+    );
+    assert_eq!(
+        db.single(&format!(
+            "select count(*) from storefront_media where store_id = {tmp_id}"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("0"),
+        "no media rows"
+    );
+
     delete_throwaway_store(&mut db, tmp_id);
 }
