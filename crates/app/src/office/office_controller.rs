@@ -18,9 +18,25 @@
 //! - `c=themes` + `a=do_select`: the `theme_settings` upsert for the
 //!   resolved store (the `UNIQUE(store_id)` row —
 //!   [`crate::office::themes::upsert`]).
+//! - `c=products`: the store's product list (`store_products` ⋈
+//!   `products`, the research-03 recommendation's shared
+//!   `dynamic_table` ADR-0010 chunk contract — at the census volume the
+//!   first page renders every row + the end marker in one request;
+//!   [`crate::office::products::listings`]).
+//! - `c=products` + `a=do_new`: the create / edit form (the `id`
+//!   address is the edit arm's prefill; the absent / unknown id is the
+//!   blank create form — never a 500).
+//! - `c=products` + `a=do_save`: the validated create (id absent:
+//!   `products` + the placeholder-image `storefront_media` row + the
+//!   `store_products` link, one transaction) / update (id present: the
+//!   product + listing fields) — the office writes `products`,
+//!   `store_products`, `storefront_media` (spec §5).
+//! - `c=products` + `a=do_delete`: the listing + product rows go, the
+//!   media row takes the `deleted_at` soft-delete marker (the
+//!   already-pinned `c=media` URLs keep serving).
 //! - any other `c`: a 404 full page on the office shell.
 //!
-//! **The ADR-0008 wire (the ticket-10/11 shape, both actions):**
+//! **The ADR-0008 wire (the ticket-10/11 shape, every write action):**
 //! - **success** — the one-shot flash + the redirect back to the
 //!   screen: the classic wire is the 302 + `Set-Cookie` (the flash
 //!   rides the full-page hook on the landed page); the htmx wire is
@@ -50,14 +66,16 @@ use common::database::connection::Database;
 use common::framework::language::Language;
 use core::models::shop::store::Store;
 use maud::html;
+use rust_decimal::Decimal;
 
+use crate::framework::dynamic_table;
 use crate::framework::i18n::t;
 use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
 use crate::framework::session_bag::session_cookie;
 use crate::framework::store_context;
-use crate::office::{settings, themes, views};
+use crate::office::{products, settings, themes, views};
 use crate::shop::cart::save_flash;
 
 /// The office theme the server always renders (spec §4.6: the office
@@ -78,6 +96,7 @@ impl OfficeController {
             Some("home") | None => home(ctx),
             Some("settings") => settings_screen(ctx),
             Some("themes") => themes_screen(ctx),
+            Some("products") => products_screen(ctx),
             Some(other) => unknown_controller(ctx, other),
         }
     }
@@ -140,8 +159,22 @@ impl<'a> OfficeEnv<'a> {
             .unwrap_or_else(|| store_context::DEFAULT_THEME.to_string())
     }
 
-    /// The success wire (both actions): the flash + the redirect —
-    /// classic 302 / htmx 200 + `HX-Redirect`, the exact `Set-Cookie`
+    /// The resolved store's office listings chunk
+    /// (`[offset, offset + CHUNK_SIZE)` — the ADR-0010 fetch shape;
+    /// the no-DB / no-store degrade is the empty chunk, the screen's
+    /// empty state).
+    fn office_listings(&mut self, offset: usize) -> Vec<products::OfficeListing> {
+        match (&mut self.db, self.store.as_ref()) {
+            (Some(db), Some(store)) => {
+                products::listings(db, store.id, offset, dynamic_table::CHUNK_SIZE)
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The success wire (every write action): the flash + the redirect
+    /// — classic 302 / htmx 200 + `HX-Redirect`, the exact `Set-Cookie`
     /// write-back (ADR-0008).
     fn success(&self, flash: &str, target: String) -> AppResponse {
         let cookie = session_cookie(&save_flash(self.req, Some(flash)));
@@ -152,8 +185,9 @@ impl<'a> OfficeEnv<'a> {
         }
     }
 
-    /// The failure wire (both actions): the flash — classic 302 (the
-    /// errors ride the full-page hook) / htmx the region fragment alone
+    /// The failure wire (every write action): the flash — classic 302
+    /// (the errors ride the full-page hook) / htmx the region fragment
+    /// alone
     /// (the in-view error box, ADR-0008), the exact `Set-Cookie`
     /// write-back.
     fn failure(&self, flash: &str, target: String, fragment: Pre) -> AppResponse {
@@ -367,9 +401,276 @@ fn select_theme(mut ctx: OfficeEnv) -> AppResponse {
     }
 }
 
+/// The products screen's `id` param when it parses to a positive
+/// integer (the `do_new` / `do_save` / `do_delete` listing address; a
+/// non-positive / malformed id is the same as absent — the blank form
+/// / the "no such product" arm).
+fn office_positive_id(req: &AppRequest) -> Option<i32> {
+    req.params
+        .get("id")
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .filter(|i| *i > 0)
+}
+
+/// `c=products` (spec §3.2, ticket 13): the absent-`a` / unknown-`a`
+/// arm is the list; `a=do_new` the create / edit form; `a=do_save` the
+/// validated create / update; `a=do_delete` the delete.
+fn products_screen(ctx: OfficeEnv) -> AppResponse {
+    match ctx.req.action.as_deref() {
+        Some("do_new") => product_form_screen(ctx),
+        Some("do_save") => save_product(ctx),
+        Some("do_delete") => delete_product(ctx),
+        _ => product_list_screen(ctx),
+    }
+}
+
+/// `c=products` (spec §3.2): the store's product list on the shared
+/// `dynamic_table` ADR-0010 chunk contract (the research-03
+/// recommendation — the ~24-row census set renders fully in the first
+/// page's one request; the screen degrades to the end-marker-only
+/// table on the no-DB / empty-store arms):
+/// - **first page** (no `HX-Request`): the full document — the
+///   container + the (bare, collapsed) selector form + the sticky
+///   header + the chunk-0 rows + the end marker / the continuing
+///   sentinel;
+/// - **shell** (`HX-Request`, no `offset`): the container's inner
+///   content — the selector form, the header, the empty body, the
+///   offset-0 sentinel (the selector-form submit's answer; the bare
+///   form's arm stands for the contract);
+/// - **chunk** (`HX-Request` + `offset`): the `[offset, +50)` rows +
+///   the next sentinel / the end marker (the sentinel's `hx-get` arm —
+///   live past the chunk size).
+fn product_list_screen(mut ctx: OfficeEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let base = views::products_list_href(ctx.store.as_ref());
+    if ctx.req.hx_request {
+        if ctx.req.params.contains_key("offset") {
+            let offset = dynamic_table::offset_of(ctx.req);
+            let rows = ctx.office_listings(offset);
+            let fragment = dynamic_table::chunk(
+                &base,
+                products::LIST_COLUMNS,
+                offset,
+                rows.len(),
+                views::product_rows(lang, ctx.store.as_ref(), &rows),
+            );
+            return AppResponse::html(fragment.into_string());
+        }
+        let fragment = dynamic_table::shell(
+            products::LIST_CONTAINER,
+            &base,
+            products::LIST_COLUMNS,
+            maud::PreEscaped(String::new()),
+            views::products_thead(lang),
+            Some(views::product_foot_row(lang, ctx.store.as_ref())),
+        );
+        return AppResponse::html(fragment.into_string());
+    }
+    let rows = ctx.office_listings(0);
+    AppResponse::html(ctx.render(
+        t(lang, "Products", "สินค้า"),
+        views::product_list(lang, ctx.store.as_ref(), None, &rows),
+    ))
+}
+
+/// `c=products` + `a=do_new` (spec §3.2): the create / edit form —
+/// the `id` listing address prefills the edit arm (the product +
+/// listing fields; a missing / other-store row degrades to the blank
+/// create form, the spider7 `banks_controller` load shape — never a
+/// 500).
+fn product_form_screen(mut ctx: OfficeEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let id = office_positive_id(ctx.req);
+    let prefill = if let (Some(db), Some(store), Some(id)) = (&mut ctx.db, ctx.store.as_ref(), id) {
+        products::find_listing(db, store.id, id)
+            .ok()
+            .flatten()
+            .map(|(sp, p)| products::ProductValues::of(&p, &sp))
+    } else {
+        None
+    };
+    let (edit_id, values) = match prefill {
+        Some(values) => (id, values),
+        None => (None, products::ProductValues::default()),
+    };
+    let title = if edit_id.is_some() {
+        t(lang, "Edit product", "แก้ไขสินค้า")
+    } else {
+        t(lang, "New product", "สินค้าใหม่")
+    };
+    AppResponse::html(ctx.render(
+        title,
+        views::product_form(lang, ctx.store.as_ref(), edit_id, &values),
+    ))
+}
+
+/// `c=products` + `a=do_save` (spec §3.2): the validated create /
+/// update — `name` / `description` / `price` (major units) /
+/// `is_visible` (the checkbox's presence) / `sort_order`. The `id`
+/// param decides the arm: absent → the create (the `products` row +
+/// the placeholder-image `storefront_media` row + the `store_products`
+/// link, one transaction — [`products::create`]); present → the update
+/// (the product + listing fields — [`products::update`]). A store-less
+/// request (the no-DB degrade) flashes the "no store" arm without
+/// writing; a present-but-missing id flashes "no such product" without
+/// writing. Errors flash joined in field order (the ticket-12 wire);
+/// the htmx failure re-render is the `#product-region` fragment with
+/// the re-prefilled POSTed values.
+fn save_product(mut ctx: OfficeEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let get = |k: &str| {
+        ctx.req
+            .params
+            .get(k)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let values = products::ProductValues {
+        name: get("name"),
+        description: get("description"),
+        price: get("price"),
+        // The checkbox POSTs `is_visible=1` when checked, nothing when
+        // unchecked (the form's `value="1"` + the browser's
+        // unchecked-absent convention).
+        is_visible: ctx.req.params.contains_key("is_visible"),
+        sort_order: products::parse_sort_order(get("sort_order").as_str()),
+    };
+    let id = office_positive_id(ctx.req);
+    let target = views::products_list_href(ctx.store.as_ref());
+    let now = Utc::now().naive_local();
+
+    let outcome = match (&mut ctx.db, ctx.store.as_ref()) {
+        (Some(db), Some(store)) => {
+            let errors = products::validate(lang, &values);
+            if errors.is_empty() {
+                let price = values
+                    .price
+                    .parse::<Decimal>()
+                    .expect("validate passed the price arms");
+                match id {
+                    None => match products::create(db, store, &values, price, now) {
+                        Ok(_) => Ok(t(lang, "Product created.", "สร้างสินค้าแล้ว").to_string()),
+                        Err(e) => {
+                            eprintln!("myshop: office: the product create failed: {}", e.msg);
+                            Err(t(lang, "Product could not be saved.", "ไม่สามารถบันทึกสินค้าได้")
+                                .to_string())
+                        }
+                    },
+                    Some(id) => match products::find_listing(db, store.id, id) {
+                        Ok(Some((sp, mut p))) => {
+                            match products::update(db, &sp, &mut p, &values, price, now) {
+                                Ok(()) => Ok(t(lang, "Product saved.", "บันทึกสินค้าแล้ว").to_string()),
+                                Err(e) => {
+                                    eprintln!(
+                                        "myshop: office: the product update failed: {}",
+                                        e.msg
+                                    );
+                                    Err(t(
+                                        lang,
+                                        "Product could not be saved.",
+                                        "ไม่สามารถบันทึกสินค้าได้",
+                                    )
+                                    .to_string())
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            eprintln!("myshop: office: do_save id={id} has no listing in the resolved store");
+                            Err(t(lang, "No such product.", "ไม่พบสินค้านี้.").to_string())
+                        }
+                        Err(e) => {
+                            eprintln!("myshop: office: the listing read failed: {}", e.msg);
+                            Err(t(lang, "Product could not be saved.", "ไม่สามารถบันทึกสินค้าได้")
+                                .to_string())
+                        }
+                    },
+                }
+            } else {
+                Err(errors.join(" "))
+            }
+        }
+        // `(Some, None)`: the DB stands but the store didn't resolve —
+        // the no-store arm (no write without a resolved store).
+        _ => {
+            eprintln!("myshop: office: do_save without a resolved store → the no-store arm");
+            Err(no_store_flash(lang))
+        }
+    };
+
+    match outcome {
+        Ok(flash) => ctx.success(&flash, target),
+        Err(flash) => ctx.failure(
+            &flash,
+            target,
+            views::product_form_region(lang, ctx.store.as_ref(), Some(&flash), id, &values),
+        ),
+    }
+}
+
+/// `c=products` + `a=do_delete` (spec §3.2): the listing's `id`
+/// address removes the `store_products` row + the `products` row and
+/// marks the media row's `deleted_at` (the soft delete — the
+/// already-pinned `c=media` URLs keep serving). A store-less request
+/// flashes the "no store" arm; an absent / missing / other-store id
+/// flashes "no such product" — both without writing. The htmx failure
+/// re-render is the flash + the re-rendered list container (the
+/// delete form's `hx-target`); the success wire is the ADR-0008
+/// navigation to the list.
+fn delete_product(mut ctx: OfficeEnv) -> AppResponse {
+    let lang = ctx.lang();
+    let id = office_positive_id(ctx.req);
+    let target = views::products_list_href(ctx.store.as_ref());
+    let now = Utc::now().naive_local();
+
+    let outcome = match (&mut ctx.db, ctx.store.as_ref()) {
+        (Some(db), Some(store)) => match id {
+            Some(id) => match products::find_listing(db, store.id, id) {
+                Ok(Some((sp, p))) => match products::delete(db, &sp, &p, now) {
+                    Ok(()) => Ok(t(lang, "Product deleted.", "ลบสินค้าแล้ว").to_string()),
+                    Err(e) => {
+                        eprintln!("myshop: office: the product delete failed: {}", e.msg);
+                        Err(t(lang, "Product could not be deleted.", "ไม่สามารถลบสินค้าได้")
+                            .to_string())
+                    }
+                },
+                Ok(None) => {
+                    eprintln!(
+                        "myshop: office: do_delete id={id} has no listing in the resolved store"
+                    );
+                    Err(t(lang, "No such product.", "ไม่พบสินค้านี้.").to_string())
+                }
+                Err(e) => {
+                    eprintln!("myshop: office: the listing read failed: {}", e.msg);
+                    Err(t(lang, "Product could not be deleted.", "ไม่สามารถลบสินค้าได้").to_string())
+                }
+            },
+            None => {
+                eprintln!("myshop: office: do_delete without an id → the no-such arm");
+                Err(t(lang, "No such product.", "ไม่พบสินค้านี้.").to_string())
+            }
+        },
+        // `(Some, None)`: the DB stands but the store didn't resolve —
+        // the no-store arm (no write without a resolved store).
+        _ => {
+            eprintln!("myshop: office: do_delete without a resolved store → the no-store arm");
+            Err(no_store_flash(lang))
+        }
+    };
+
+    let rows = ctx.office_listings(0);
+    match outcome {
+        Ok(flash) => ctx.success(&flash, target),
+        Err(flash) => ctx.failure(
+            &flash,
+            target,
+            views::product_list(lang, ctx.store.as_ref(), Some(&flash), &rows),
+        ),
+    }
+}
+
 /// An unknown `c` under the office controller: a 404 full page on the
 /// office shell (the store dimension still resolves — the 404 reads in
-/// the office chrome; `c=products` takes this arm until ticket 13).
+/// the office chrome).
 fn unknown_controller(ctx: OfficeEnv, controller: &str) -> AppResponse {
     let lang = ctx.lang();
     eprintln!("myshop: office: unknown controller '{controller}'");
@@ -412,9 +713,9 @@ mod tests {
     }
 
     /// The `c` dispatch on the no-DB degrade (spec §3.2): `c` absent /
-    /// empty → the office landing, the settings / themes screens render
-    /// their no-store shapes, `c=products` (ticket 13) and an unknown
-    /// `c` take the 404 arm.
+    /// empty → the office landing, the settings / themes / products
+    /// screens render their no-store shapes, an unknown `c` takes the
+    /// 404 arm.
     #[test]
     fn the_c_dispatch_defaults_to_home_and_404s_unknown_controllers() {
         assert_eq!(
@@ -443,14 +744,35 @@ mod tests {
             200,
             "themes degrade"
         );
-        assert_eq!(
-            status_of(&OfficeController::dispatch(&spawn(
-                "m=office&c=products",
-                &[]
-            ))),
-            404,
-            "products is ticket 13"
-        );
+        // The no-store write actions land the classic 302 wire (the
+        // flash rides the session back to the landed list) — the
+        // hermetic sessions dir keeps the guest writes out of the
+        // default dir.
+        let dir = std::env::temp_dir().join(format!(
+            "myshop_office_products_dispatch_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.to_str().unwrap().to_string();
+        for (query, status) in [
+            ("m=office&c=products", 200),
+            ("m=office&c=products&a=do_new", 200),
+            ("m=office&c=products&a=do_new&id=1", 200),
+            ("m=office&c=products&a=do_save", 302),
+            ("m=office&c=products&a=do_save&id=1", 302),
+            ("m=office&c=products&a=do_delete", 302),
+            ("m=office&c=products&a=do_delete&id=1", 302),
+        ] {
+            assert_eq!(
+                status_of(&OfficeController::dispatch(&spawn(
+                    query,
+                    &[("MYSHOP_SESSIONS_DIR", dir.as_str())]
+                ))),
+                status,
+                "{query} → the products screen's no-DB arm"
+            );
+        }
         assert_eq!(
             status_of(&OfficeController::dispatch(&spawn(
                 "m=office&c=nosuch",
@@ -650,6 +972,198 @@ mod tests {
                 && body.contains(r#"class="flash-message error""#)
                 && body.contains("No store is available."),
             "the no-store fragment: {body}"
+        );
+    }
+
+    /// The no-DB products screen (spec §3.2, ticket 13): the list
+    /// degrades to the end-marker-only table (the ADR-0010 zero-row
+    /// arm — no data rows, the "Add product" footer stands, no
+    /// continuing sentinel); the `do_new` screen renders the
+    /// empty-prefilled create form (the absent- and the unknown-`id`
+    /// arms share the shape); the no-store `do_save` / `do_delete` land
+    /// the classic 302 + the guest session's `Set-Cookie`, the htmx
+    /// wires the in-region / in-list error fragments.
+    #[test]
+    fn the_no_db_products_screen_degrades_the_list_the_form_and_the_write_arms() {
+        let dir = std::env::temp_dir().join(format!(
+            "myshop_office_products_no_db_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.to_str().unwrap().to_string();
+
+        // The list: the 200 degrade — the `#product-list` container's
+        // zero-row first page (the end marker alone, the footer row,
+        // no continuing sentinel).
+        let resp = OfficeController::dispatch(&spawn(
+            "m=office&c=products",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        ));
+        let AppResponse::Html { status, body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(status, 200, "the no-DB products page is a 200");
+        assert!(
+            body.contains(r#"id="product-list" class="myshop-table""#)
+                && body.contains(r#"<div class="myshop-table-scroll">"#)
+                && body.contains(
+                    r#"<thead class="myshop-table-head"><tr><th>Product</th><th class="num">Price</th><th>Visible</th><th class="num">Sort</th><th>Actions</th></tr></thead>"#
+                ),
+            "the container + the sticky header: {body}"
+        );
+        assert_eq!(
+            body.matches(r#"class="myshop-row""#).count(),
+            0,
+            "no data rows on the no-DB degrade: {body}"
+        );
+        assert!(
+            body.contains(
+                r#"<tr id="myshop-table-sentinel" class="myshop-sentinel myshop-sentinel-end"><td colspan="5"></td></tr>"#
+            )
+                && !body.contains("&offset="),
+            "the zero-row first page is the end marker alone: {body}"
+        );
+        assert!(
+            body.contains(
+                r##"<a class="btn-primary myshop-add-btn" href="?m=office&c=products&a=do_new">Add product</a>"##
+            ),
+            "the footer's add link (the no-store bare href): {body}"
+        );
+
+        // The htmx shell + the past-end chunk arms (the ADR-0010
+        // contract's htmx twins, no-DB shapes).
+        let mut req = spawn(
+            "m=office&c=products",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        );
+        req.hx_request = true;
+        let resp = OfficeController::dispatch(&req);
+        let AppResponse::Html { body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert!(
+            body.contains(r#"hx-get="?m=office&c=products&offset=0""#),
+            "the shell's offset-0 sentinel: {body}"
+        );
+        let mut req = spawn(
+            "m=office&c=products&offset=50",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        );
+        req.hx_request = true;
+        let resp = OfficeController::dispatch(&req);
+        let AppResponse::Html { body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(
+            body,
+            r#"<tr id="myshop-table-sentinel" class="myshop-sentinel myshop-sentinel-end"><td colspan="5"></td></tr>"#,
+            "the past-end chunk is the end marker alone: {body}"
+        );
+
+        // The `do_new` screens: the empty-prefilled create form (the
+        // `#product-region` swap target, the htmx twin, the absent-id
+        // action) — the `id` arm degrades to the same blank shape.
+        for query in [
+            "m=office&c=products&a=do_new",
+            "m=office&c=products&a=do_new&id=1",
+        ] {
+            let resp =
+                OfficeController::dispatch(&spawn(query, &[("MYSHOP_SESSIONS_DIR", dir.as_str())]));
+            let AppResponse::Html { status, body, .. } = resp else {
+                panic!("expected the Html arm: {resp:?}");
+            };
+            assert_eq!(status, 200);
+            assert!(
+                body.contains(r#"id="product-region""#)
+                    && body.contains(r#"action="?m=office&c=products&a=do_save""#)
+                    && body.contains(r#"hx-post="?m=office&amp;c=products&amp;a=do_save""#)
+                    && body.contains("hx-target=\"#product-region\"")
+                    && body.contains(r#"name="name" type="text" value="" maxlength="255""#)
+                    && body.contains(r#"name="price" type="text" value="" placeholder="0.00""#)
+                    && body.contains(r#"name="sort_order" type="number" value="0" min="0""#)
+                    && body.contains(r#"type="checkbox" name="is_visible" value="1""#),
+                "the empty-prefilled create form: {body}"
+            );
+            assert!(
+                !body.contains("checked"),
+                "the absent-id and unknown-id arms share the blank create shape: {body}"
+            );
+        }
+
+        // The no-store `do_save`: the classic 302 to the bare products
+        // screen + the guest session's write-back; the htmx wire the
+        // `#product-region` fragment with the in-view error box.
+        let resp = OfficeController::dispatch(&spawn(
+            "m=office&c=products&a=do_save&name=A&price=1",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        ));
+        let AppResponse::Redirect { url, set_cookie } = resp else {
+            panic!("expected the Redirect arm: {resp:?}");
+        };
+        assert_eq!(url, "?m=office&c=products", "the no-store target: {url}");
+        assert!(
+            set_cookie
+                .as_deref()
+                .is_some_and(|c| c.starts_with("mshop=") && c.ends_with("; Path=/; HttpOnly")),
+            "the mshop guest-session cookie: {set_cookie:?}"
+        );
+        let mut req = spawn(
+            "m=office&c=products&a=do_save&name=A&price=1",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        );
+        req.hx_request = true;
+        let resp = OfficeController::dispatch(&req);
+        let AppResponse::Html {
+            status,
+            body,
+            set_cookie,
+            hx_redirect,
+        } = resp
+        else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(status, 200);
+        assert!(set_cookie.is_some(), "the htmx wire carries the cookie");
+        assert!(
+            hx_redirect.is_none(),
+            "the failure wire carries no navigation: {hx_redirect:?}"
+        );
+        assert!(
+            body.starts_with(r#"<div id="product-region">"#)
+                && body.contains(r#"class="flash-message error""#)
+                && body.contains("No store is available.")
+                && body.contains(r#"name="price" type="text" value="1" placeholder="0.00""#),
+            "the in-region error fragment + the re-prefilled values: {body}"
+        );
+
+        // The no-store `do_delete`: the classic 302; the htmx wire the
+        // flash + the re-rendered container (the delete form's
+        // `hx-target`).
+        let resp = OfficeController::dispatch(&spawn(
+            "m=office&c=products&a=do_delete&id=1",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        ));
+        let AppResponse::Redirect { url, .. } = resp else {
+            panic!("expected the Redirect arm: {resp:?}");
+        };
+        assert_eq!(url, "?m=office&c=products", "the no-store target: {url}");
+        let mut req = spawn(
+            "m=office&c=products&a=do_delete&id=1",
+            &[("MYSHOP_SESSIONS_DIR", dir.as_str())],
+        );
+        req.hx_request = true;
+        let resp = OfficeController::dispatch(&req);
+        let AppResponse::Html { status, body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert_eq!(status, 200);
+        assert!(
+            body.contains(r#"class="flash-message error""#)
+                && body.contains("No store is available.")
+                && body.contains(r#"id="product-list" class="myshop-table""#)
+                && body.contains("myshop-sentinel-end"),
+            "the flash + the re-rendered container: {body}"
         );
     }
 }

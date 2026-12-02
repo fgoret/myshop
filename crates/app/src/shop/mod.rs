@@ -30,7 +30,9 @@
 pub(crate) mod cart;
 mod catalog;
 pub(crate) mod checkout;
-mod format;
+// `pub(crate)`: the office product list (ticket 13) renders the price
+// cells through the same `fmt_price` seam the storefront screens use.
+pub(crate) mod format;
 mod shop_controller;
 mod views;
 
