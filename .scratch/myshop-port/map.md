@@ -80,6 +80,7 @@ truth for scope, routes, schema, theming, deploy, and tests is
 - [12 — Office: shell, store settings, and theme picker](issues/12-office-settings-and-themes.md): the `m=office` surface on the shared `store_context` store dimension — `c=home` launcher cards, `c=settings` + `do_save` (four-`stores`-column validation: non-empty, the three-uppercase-letter currency, ticket 11's email shape → whole-row update), `c=themes` + `do_select` (six-key catalog → the `theme_settings` one-row-per-store upsert); both actions ride the ADR-0008 dual wire (success = classic 302 / htmx empty-body + `HX-Redirect`, failure = region-fragment-only in-view error box + re-prefill), the cookie literal extracted to `session_bag::session_cookie` and the store-scoped link seam to `store_context::{s_param,slug_of}` + `office_c_href`; **swatch decision** (closes the not-yet-specified note): CSS-variable previews — each tile scopes the theme's own token block via the `.theme-swatch[data-theme="…"]` selector arm in `myshop.css` (single source of truth, no value duplication, no thumbnail requests); cross-surface visibility pinned live (settings → the storefront banner copy, theme → `data-theme`).
 - [13 — Office: product management (list / create / edit / delete)](issues/13-office-product-crud.md): the office product CRUD over the shared `store_context` store dimension — `c=products` renders the `store_products ⋈ products` listings (thumb via the `storefront_media` join off the `image` reference, `deleted_at` excluded; `order by sp.sort_order, sp.id`) on the **shared `framework::dynamic_table` ADR-0010 chunk contract** (research-03: the ~24-row census set renders fully in one first-page request; shell / 50-chunk arms for the longer sets; 5 columns; the sticky "Add product" footer; the storefront `c=products` stays the ticket-09 one-shot list — two surfaces, one chunk engine); `a=do_new` the `#product-region` create / prefill form; `a=do_save` the validated write (name non-empty, major-unit price ≥ 0, field-ordered en/th flash; `is_visible` from the checkbox presence) — **create is one `Database::transaction` across `products` + `storefront_media` + `store_products`** (the census billing shape `one-time` written explicitly, `external_slug` NULL, the seo denormalizations) with the placeholder image **generated through the shared `core::models::shop::product_image` seam (ticket 09), not duplicated** — bytes / sha256 / byte_size derived from the storage key `media/<slug>/office-<pid>.png` (the census `NN` space unoccupied, `varchar(64)` UNIQUE intact), `products.image` = `storefront-media:<media id>`; update touches product + listing only; `a=do_delete` the transaction — the media row's `deleted_at` soft delete first (**the already-pinned `c=media` URLs keep serving the re-derived bytes — the media route does not read `deleted_at`**), then the listing + product hard-removed (order items safe: they denormalize the name); all three answers ride ticket 12's ADR-0008 dual wire (`OfficeEnv::{success, failure}` — success classic 302 / htmx 200+`HX-Redirect` empty body; failure classic 302 flash / htmx region fragment, the delete's `hx-target` the `#product-list` container); pinned by seven live-census spawn pins (the ADR-0010 first page + shell + chunk-0 + past-end, the form prefills, create / edit / delete vs the throwaway store incl. the media row pins + the cross-surface storefront visibility — created shown, delisted dropped, re-listed returned, deleted gone, the post-delete media URL still serving — and the validation no-write arms) + `office::products`'s unit pins; the harness sweep gains the office product deltas (`delete_office_products`, the stray-clear arm).
 - [14 — deploy-myshop: static build, install, five-check smoke](issues/14-deploy-myshop-smoke.md): the repo-root `deploy-myshop` mirrors spider7's `deploy-app` (ADR-0006 `cargo rustc` static flag set on `-p app --bin myshop`, the `file`/`ldd`/not-stripped verify, install to `/opt/www/myshop/myshop.cgi` + `rsync -a --delete` of `crates/app/static/` + the sessions dir) with spec §7's five checks (all green against the installed binary): no-DB `m=bogus` 404 proven over an absent-schema env; the storefront/office heads' `/myshop/static/…` refs (incl. the `MYSHOP_SEND_MINIFIED_LIBS=1` arm, 10 distinct) resolve in the installed tree + serve 200 at `http://myshop/static/…`; `c=media&id=1`'s bytes (142813 B, sha `72f9c5aa…`) == the census row's stored `sha256`/`byte_size` for `media/altura/product-00.png` (the pin is independent of the in-app generator — body split off the exact header length, not a binary pattern match); live office `do_select` upsert + cross-surface storefront re-render + the followed-page flash (the kinema census pin restored) and storefront `do_add`→`do_place` with the `orders`/`order_items`/`checkout_sessions` rows + the followed order page verified; `MYSHOP_MEM_LIMIT=1` → exit 101 + the exact `[CRITICAL]` line + a symbolized `myshop::` frame (first-line equality, stricter than the model's grep). The ticket's Answer carries the full check log; the ticket-15 URL-surface/DB notes are under "Ticket 14 (deploy) handoff notes".
+- [15 — Playwright e2e suite against the installed binary](issues/15-playwright-e2e.md): **e2e host pin settled** — `baseURL` `http://myshop`, acts on the bare vhost path form (`http://myshop/?m=…` — the vhost's `DirectoryIndex myshop.cgi` serves the installed binary; its `Alias /myshop` resolves the in-head `/myshop/static/…` refs; no second form, no `webServer` — Apache is external infra). `e2e/`: `playwright.config.ts` (serial, no retry, 30 s/5 s, one chromium project) + `specs/myshop.spec.ts` (5 acts + a `beforeAll` reachability probe that `test.skip`s only on Apache-down or census-unseeded, the two failure modes with distinct reasons; every other assertion is a data assertion) + `package.json`/`package-lock.json` pinning `@playwright/test ~1.63` (1.63.0) — the revision whose Chromium is the installed `chromium-1243` cache, zero-download. Production census seed: `crates/mock/tests/seed_production.rs` (opt-in `MYSHOP_SEED_PROD=1 cargo test -p mock --test seed_production` — `MockMyshop::generate` through the non-production `DbConfig` flag against the production schema name, the mock's production guard the only gate; asserts the spec §6 post-state counts; re-seedable). Acts green (5/5): storefront happy path (pinned `data-theme="altura"`, classic add + the stepper's in-place htmx swap, checkout + the HX-Redirect to the order page with the payment-pending banner), office acts (theme pin cross-surface re-render + product create/delete on the storefront), office light/dark (localStorage persistence across navigation, no storefront leak), en/th round-trip both surfaces, media (`naturalWidth > 0`, 142813-byte pin). App fix surfaced: `place_order_action`'s htmx arm now `html_hx` + `HX-Redirect` on the empty body (was a bare 302 htmx nested the order document into `#checkout-region`); re-deployed. Test-infra fix: 8 no-DB-degrade unit tests gained a process-env `NoDbEnv` guard (`open_db` reads the process env, not the request env — the census on production `myshop` exposed it).
 
 ## Not yet specified
 
@@ -89,12 +90,15 @@ truth for scope, routes, schema, theming, deploy, and tests is
   lines above): the product list on the shared ADR-0010 `dynamic_table` chunk
   contract; the office forms on the ADR-0008 dual wire with region fragments.
 - **e2e host pin**: which `HTTP_HOST`/`baseURL` the installed binary is pinned to
-  (spider7 pins a host → site key) — settled in ticket 15 (ticket 14's handoff
-  pins the URL surface: the app at `http://myshop/`, the installed tree at
-  `http://myshop/static/…` — the pages' in-head refs carry the one-segment
-  `/myshop/static/…` prefix, which under the user vhost maps to
-  `/opt/www/myshop/myshop/static/…`, i.e. the refs' literal URL 404s until a
-  host/prefix call is made).
+  (spider7 pins a host → site key). **Settled by ticket 15**: `baseURL`
+  `http://myshop` — acts on the bare vhost path form
+  (`http://myshop/?m=…`): the user vhost's `DirectoryIndex myshop.cgi` serves
+  the installed binary at that path and its `Alias /myshop /opt/www/myshop`
+  resolves the in-head `/myshop/static/…` asset refs to the installed static
+  tree (the prefix-404 hazard ticket 14's handoff flagged is a non-issue
+  under the user vhost — `Alias` is in `sites-enabled/myshop.conf`). The
+  full pin + the probe/skip policy + the zero-download `~1.63` rationale are
+  in ticket 15's Answer.
 
 ## Ticket 14 (deploy) handoff notes
 
@@ -105,15 +109,16 @@ truth for scope, routes, schema, theming, deploy, and tests is
   myshop` → 127.0.0.1, `DocumentRoot /opt/www/myshop`,
   `DirectoryIndex myshop.cgi`, `+ExecCGI`) — the app URL surface is
   `http://myshop/?m=…` (SCRIPT_NAME `/myshop.cgi`, HTTP_HOST `myshop`).
-- The deployed binary sees the **empty production `myshop`** schema by default
-  (graceful degrade: 200 pages, `data-theme="default"`, placeholder store
-  label — never a 500). The census lives in **`test-myshop`** (re-seeded by
-  every `cargo test --workspace`; the last deploy smoke added one
-  `Smoke Buyer` order and round-tripped kinema's theme pin back to `kinema`).
-  For a census-shaped e2e: seed `myshop` itself (open it through a
-  non-production `DbConfig` so the mock's production guard passes — the
-  census is the single source, spec §6) or have the user's vhost carry a
-  `SetEnv MYSHOP_DB_NAME=test-myshop`-style override.
+- The deployed binary sees the production `myshop` schema by default —
+  **census-seeded as of ticket 15** (the opt-in seam
+  `MYSHOP_SEED_PROD=1 cargo test -p mock --test seed_production`;
+  re-running it resets `myshop` to the clean census, sweeping any
+  e2e-placed orders / office-created products). While empty it renders the
+  graceful degrade (200 pages, `data-theme="default"`, placeholder store
+  label — never a 500). The census also lives in **`test-myshop`**
+  (re-seeded by every `cargo test --workspace`; the last deploy smoke added
+  one `Smoke Buyer` order and round-tripped kinema's theme pin back to
+  `kinema`).
 - `deploy-myshop --smoke` is the re-deploy + acceptance gate; its five checks
   are spec §7's, all green at the installed binary.
 - **Glossary growth**: office/storefront vocabulary sharpens as tickets 12–13
