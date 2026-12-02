@@ -31,7 +31,7 @@ products + store_products + media + new product visible on the storefront
 ## Answer
 
 Implemented on `myshop-port` (`bd1c138` feat → `dbc01cb` test →
-`fc9155a` the review pass); gates green at the final tree.
+`fec53e0` the review pass); gates green at the final tree.
 
 ### CRUD action surface
 
