@@ -1717,6 +1717,70 @@ fn do_place_places_the_order_wires_all_three_tables_and_clears_the_cart() {
         body.contains(r#"<span class="cart-total">฿474.00</span>"#),
         "the order total: {body}"
     );
+
+    // The ADR-0008 htmx arm of the success wire (the ticket-15 e2e
+    // exposure): over the `HX-Request: true` marker the same placement
+    // answers 200 + Set-Cookie + HX-Redirect on the empty body — htmx
+    // navigates the whole page to the order location (a bare 302 over
+    // the htmx wire would be followed and its full order document
+    // swapped into `#checkout-region`, nesting a second document in
+    // the page). The classic placement cleared the cart, so re-add one
+    // line first:
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+
+    let out = spawn_cgi_post(
+        "m=shop&c=checkout&a=do_place&s=altura",
+        "name=Htmx+Shopper&email=htmx@example.com",
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &cookie),
+            ("HTTP_HX_REQUEST", "true"),
+        ],
+    );
+    let (headers, body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    let hx = headers
+        .lines()
+        .find_map(|l| l.strip_prefix("HX-Redirect: "))
+        .expect("the HX-Redirect navigation: {headers}");
+    let number2 = hx
+        .strip_prefix("?m=shop&c=order&num=")
+        .and_then(|rest| rest.strip_suffix("&s=altura"))
+        .unwrap_or_else(|| panic!("the c=order&num HX-Redirect target: {hx}"));
+    assert!(
+        number2.starts_with("ST-") && number2.len() == 15,
+        "the second order number's shape: {number2}"
+    );
+    assert!(
+        headers.contains(&format!("Set-Cookie: {cookie}; Path=/; HttpOnly")),
+        "the cleared-cart Set-Cookie write-back: {headers}"
+    );
+    assert!(
+        body_without_stats(&body).is_empty(),
+        "the navigation is the empty body: {body}"
+    );
+    // The placement landed (the second order) + the cart cleared again:
+    let post_orders2 = db
+        .single("select count(*) from orders")
+        .unwrap()
+        .and_then(|v| v.parse::<i64>().ok())
+        .expect("the post-state order count (htmx arm)");
+    assert_eq!(post_orders2, pre_orders + 2, "the htmx arm placed an order");
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"""#),
+        "the htmx arm cleared the cart: {file}"
+    );
 }
 
 /// Ticket 11 spawn pin (spec §3.1 "validation: non-empty, email shape;

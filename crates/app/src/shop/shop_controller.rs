@@ -692,6 +692,29 @@ fn unknown_controller(ctx: ShopEnv, controller: &str) -> AppResponse {
 mod tests {
     use super::*;
 
+    /// The no-DB degrade tests' process-env override (the spider7
+    /// `bank::open` shape: `store_context::open_db` reads the *process*
+    /// `MYSHOP_DB_NAME` env, not the request's env map) — the absent
+    /// schema the tests' request envs name, so a DB-opening degrade test
+    /// does not depend on whether the production `myshop` carries the
+    /// census (ticket 15 seeds it). The guard's `Drop` unsets the env
+    /// even on a mid-test panic.
+    struct NoDbEnv;
+    impl NoDbEnv {
+        fn new() -> Self {
+            std::env::set_var(
+                core::coreutils::myshop_site::PRODUCTION_DB_NAME_ENV,
+                "myshop-port-test-no-db",
+            );
+            Self
+        }
+    }
+    impl Drop for NoDbEnv {
+        fn drop(&mut self) {
+            std::env::remove_var(core::coreutils::myshop_site::PRODUCTION_DB_NAME_ENV);
+        }
+    }
+
     /// The `c` dispatch on the no-DB degrade (the absent schema env
     /// override keeps the socket untouched): every read screen renders
     /// its degrade shape — home / products / search the 200 empty
@@ -700,6 +723,7 @@ mod tests {
     /// the 404 page.
     #[test]
     fn the_c_dispatch_degrades_every_read_screen_without_the_db() {
+        let _no_db = NoDbEnv::new();
         fn spawn(req_query: &str) -> AppRequest {
             AppRequest::from_env(
                 vec![
@@ -803,6 +827,7 @@ mod tests {
     /// rides the session back to the redirected page).
     #[test]
     fn the_no_db_cart_degrades_the_page_and_the_action_shapes() {
+        let _no_db = NoDbEnv::new();
         let dir =
             std::env::temp_dir().join(format!("myshop_ctrl_cart_no_db_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -878,13 +903,14 @@ mod tests {
     /// the home's empty state.
     #[test]
     fn the_no_db_storefront_shell_degrades_to_the_default_theme() {
+        let _no_db = NoDbEnv::new();
         let req = AppRequest::from_env(
             vec![
                 ("QUERY_STRING".to_string(), "m=shop&c=home".to_string()),
                 ("HTTP_HOST".to_string(), "myshop".to_string()),
                 (
                     "MYSHOP_DB_NAME".to_string(),
-                    "myshop-port-no-db".to_string(),
+                    "myshop-port-test-no-db".to_string(),
                 ),
             ],
             "",
@@ -917,6 +943,7 @@ mod tests {
     /// shape).
     #[test]
     fn the_no_db_products_and_search_render_the_table_region_and_the_form() {
+        let _no_db = NoDbEnv::new();
         for (query, marker) in [
             ("m=shop&c=products", "Products arrive here"),
             ("m=shop&c=search&q=lamp", "No products found"),

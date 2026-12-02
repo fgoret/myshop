@@ -688,6 +688,29 @@ fn unknown_controller(ctx: OfficeEnv, controller: &str) -> AppResponse {
 mod tests {
     use super::*;
 
+    /// The no-DB degrade tests' process-env override (the spider7
+    /// `bank::open` shape: `store_context::open_db` reads the *process*
+    /// `MYSHOP_DB_NAME` env, not the request's env map) — the absent
+    /// schema the tests' request envs name, so a DB-opening degrade test
+    /// does not depend on whether the production `myshop` carries the
+    /// census (ticket 15 seeds it). The guard's `Drop` unsets the env
+    /// even on a mid-test panic.
+    struct NoDbEnv;
+    impl NoDbEnv {
+        fn new() -> Self {
+            std::env::set_var(
+                core::coreutils::myshop_site::PRODUCTION_DB_NAME_ENV,
+                "myshop-port-test-no-db",
+            );
+            Self
+        }
+    }
+    impl Drop for NoDbEnv {
+        fn drop(&mut self) {
+            std::env::remove_var(core::coreutils::myshop_site::PRODUCTION_DB_NAME_ENV);
+        }
+    }
+
     fn spawn(req_query: &str, extra: &[(&str, &str)]) -> AppRequest {
         AppRequest::from_env(
             vec![
@@ -789,6 +812,7 @@ mod tests {
     /// degrade carries no switcher).
     #[test]
     fn the_no_db_office_shell_carries_the_theme_select_and_the_iife() {
+        let _no_db = NoDbEnv::new();
         let resp = OfficeController::dispatch(&spawn("m=office&c=home", &[]));
         let AppResponse::Html { body, .. } = resp else {
             panic!("expected the Html arm: {resp:?}");
@@ -814,6 +838,7 @@ mod tests {
     /// (the flash rides the session back to the landed page).
     #[test]
     fn the_no_db_settings_screen_degrades_the_form_and_the_save_shape() {
+        let _no_db = NoDbEnv::new();
         let dir = std::env::temp_dir().join(format!(
             "myshop_office_settings_no_db_{}",
             std::process::id()
@@ -893,6 +918,7 @@ mod tests {
     /// htmx shapes.
     #[test]
     fn the_no_db_themes_screen_degrades_the_picker_and_the_select_shape() {
+        let _no_db = NoDbEnv::new();
         let dir =
             std::env::temp_dir().join(format!("myshop_office_themes_no_db_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -986,6 +1012,7 @@ mod tests {
     /// wires the in-region / in-list error fragments.
     #[test]
     fn the_no_db_products_screen_degrades_the_list_the_form_and_the_write_arms() {
+        let _no_db = NoDbEnv::new();
         let dir = std::env::temp_dir().join(format!(
             "myshop_office_products_no_db_{}",
             std::process::id()
