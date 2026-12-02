@@ -135,6 +135,16 @@ impl<'a> OfficeEnv<'a> {
         self.req.lang
     }
 
+    /// The trimmed string of a form param (the empty string when it is
+    /// absent or blank).
+    fn param(&self, key: &str) -> String {
+        self.req
+            .params
+            .get(key)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    }
+
     fn render(&self, title: &str, content: Pre) -> String {
         render_page(
             self.lang(),
@@ -272,18 +282,11 @@ fn settings_screen(ctx: OfficeEnv) -> AppResponse {
 /// flashes the "no store" arm without writing.
 fn save_settings(mut ctx: OfficeEnv) -> AppResponse {
     let lang = ctx.lang();
-    let get = |k: &str| {
-        ctx.req
-            .params
-            .get(k)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
     let values = settings::SettingsValues {
-        store_name: get("store_name"),
-        business_name: get("business_name"),
-        currency: get("currency"),
-        support_email: get("support_email"),
+        store_name: ctx.param("store_name"),
+        business_name: ctx.param("business_name"),
+        currency: ctx.param("currency"),
+        support_email: ctx.param("support_email"),
     };
     let target = views::office_c_href("settings", ctx.store.as_ref());
 
@@ -518,22 +521,15 @@ fn product_form_screen(mut ctx: OfficeEnv) -> AppResponse {
 /// the re-prefilled POSTed values.
 fn save_product(mut ctx: OfficeEnv) -> AppResponse {
     let lang = ctx.lang();
-    let get = |k: &str| {
-        ctx.req
-            .params
-            .get(k)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
     let values = products::ProductValues {
-        name: get("name"),
-        description: get("description"),
-        price: get("price"),
+        name: ctx.param("name"),
+        description: ctx.param("description"),
+        price: ctx.param("price"),
         // The checkbox POSTs `is_visible=1` when checked, nothing when
         // unchecked (the form's `value="1"` + the browser's
         // unchecked-absent convention).
         is_visible: ctx.req.params.contains_key("is_visible"),
-        sort_order: products::parse_sort_order(get("sort_order").as_str()),
+        sort_order: products::parse_sort_order(&ctx.param("sort_order")),
     };
     let id = office_positive_id(ctx.req);
     let target = views::products_list_href(ctx.store.as_ref());
@@ -657,14 +653,19 @@ fn delete_product(mut ctx: OfficeEnv) -> AppResponse {
         }
     };
 
-    let rows = ctx.office_listings(0);
     match outcome {
         Ok(flash) => ctx.success(&flash, target),
-        Err(flash) => ctx.failure(
-            &flash,
-            target,
-            views::product_list(lang, ctx.store.as_ref(), Some(&flash), &rows),
-        ),
+        // The failure re-render fetches the rows (the success navigation
+        // re-renders the list fresh, so the chunk SQL runs only when the
+        // fragment needs it).
+        Err(flash) => {
+            let rows = ctx.office_listings(0);
+            ctx.failure(
+                &flash,
+                target,
+                views::product_list(lang, ctx.store.as_ref(), Some(&flash), &rows),
+            )
+        }
     }
 }
 

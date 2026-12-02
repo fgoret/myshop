@@ -30,8 +30,8 @@ products + store_products + media + new product visible on the storefront
 
 ## Answer
 
-Implemented on `myshop-port` (`bd1c138` feat → `dbc01cb` test; this
-commit documents); gates green at the final tree.
+Implemented on `myshop-port` (`bd1c138` feat → `dbc01cb` test →
+`fc9155a` the review pass); gates green at the final tree.
 
 ### CRUD action surface
 
@@ -58,7 +58,7 @@ commit documents); gates green at the final tree.
   field-ordered joined flash; `sort_order` degrades to the DDL
   default rather than flashing). Create = **one
   `Database::transaction` across `products` + `storefront_media` +
-  `store_products`** (the billing DDL-default `one-time`; the
+  `store_products`** (the census billing shape `one-time` written explicitly — `products.billing` is nullable with no DDL default; the
   placeholder media row; then the product's `image` set to
   `storefront-media:<media id>`; the listing link with
   `is_visible` / `sort_order` + the seo denormalizations,

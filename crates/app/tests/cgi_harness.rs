@@ -586,7 +586,7 @@ fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
         );
     }
     assert!(
-        body.contains(r#"src="?m=shop&c=media&id=1"#)
+        body.contains(r#"src="?m=shop&c=media&id=1""#)
             && body.contains(r#"width="640" height="480""#),
         "the card image through the media route: {body}"
     );
@@ -626,7 +626,7 @@ fn the_explicit_store_home_re_scopes_the_surface_and_unknown_s_falls_back() {
     // Sundial's listing starts at product 25 (its own media row 25).
     assert!(
         body.contains(r#"href="?m=shop&c=product&id=25&s=sundial""#)
-            && body.contains(r#"src="?m=shop&c=media&id=25"#),
+            && body.contains(r#"src="?m=shop&c=media&id=25""#),
         "the store-scoped cards: {body}"
     );
     assert!(
@@ -986,7 +986,7 @@ fn do_add_classic_wires_the_session_and_the_line_lands_on_the_cart_page() {
         "the htmx swap target region: {body}"
     );
     assert!(
-        body.contains(r#"src="?m=shop&c=media&id=1"#)
+        body.contains(r#"src="?m=shop&c=media&id=1""#)
             && body.contains(r#"href="?m=shop&c=product&id=1&s=altura">Table Lamp"#),
         "the line's image + name: {body}"
     );
