@@ -114,22 +114,43 @@ test in `crates/app/tests/cgi_harness.rs` and re-ran `./deploy-myshop
 wire).
 
 **Test-infra fix surfaced by the seed.** With the production `myshop`
-census-seeded, 8 no-DB-degrade unit tests (shop + office) that set
+census-seeded, no-DB-degrade unit tests (shop + office) that set
 `MYSHOP_DB_NAME` in the *request* env began opening the real DB — `open_db`
 reads the *process* env, so the tests needed a process-env guard. Added a
-`NoDbEnv` (`set_var`/`remove_var` scoped to the test) to those 8 tests; they
+`NoDbEnv` (`set_var`/`remove_var` scoped to the test) to those tests; they
 degrade deterministically whether or not a live `myshop` schema exists.
+The last one found: the office `c`-dispatch test (`the_c_dispatch_…`, which
+covers the products write arms including `do_delete&id=1`) — unguarded, its
+`do_delete&id=1` arm deleted listing 1 → product 1 → media 1 on the
+production schema on *every* `cargo test` run (visible as act 1's first home
+card flipping to "Floor Mirror" after a gate run). One guard at the test's
+top covers all its arms — the read arms (`c=products`, `do_new`,
+home / settings / themes) are not mutating, but the test's stated intent is
+the no-DB arm, so they ride the same sentinel.
 
 **Run history:** 5/5 green on a fresh census (the final run: re-seed via the
 seam, then the full suite — 4.6 s, no probe skip). Post-state as designed:
 the census intact + act 1's `E2e Buyer` order (the intended demo activity) +
 act 2's create-then-delete trace (office media row soft-deleted, catalog back
-to the 120-row census). One earlier green run was invalidated by an
-out-of-band write (a concurrent agent's suite run in the same tree deleted
-catalog product 1 on the production schema — visible as act 1's first home
+to the 120-row census).
+
+One earlier green run was invalidated by an out-of-band write that deleted
+catalog product 1 on the production schema (visible as act 1's first home
 card flipping to "Floor Mirror" with no suite `do_delete` in the Apache log
-for it); the seam re-seed reset it. The suite's own writes are all
-self-contained (act 2 deletes exactly the product it creates).
+for it). Root cause (found on the orchestrator's re-run): the office
+`c`-dispatch unit test — the one no-DB-degrade test **without** the
+`NoDbEnv` process-env guard — ran its `do_delete&id=1` products arm against
+the census-seeded production `myshop` on **every** `cargo test` (before the
+ticket, production was empty so the no-DB and empty-DB arms were
+indistinguishable to its status assertions). Fix: the test's `NoDbEnv`
+guard (the ninth and final one; no app-handler change). Re-verified in the
+reproducibility order: re-seed (`MIN(id)=1`, 120 products) →
+`cargo test --workspace` green **with `MIN(id)=1` still after** →
+`npx playwright test` **5/5** (5.0 s) → a second consecutive
+`npx playwright test` **5/5** (5.2 s), `MIN(id)=1` / 120 rows after each —
+the only deltas are the expected act-1 order + act-2 create/delete traces.
+The suite's own writes are all self-contained (act 2 deletes exactly the
+product it creates).
 
 **Left in place:** production `myshop` census-seeded (the suite's data
 prerequisite; re-seed with the command above), `/opt/www/myshop/` installed
