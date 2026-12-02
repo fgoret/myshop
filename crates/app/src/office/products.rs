@@ -158,7 +158,8 @@ pub fn listings(
 /// One office listing + its product, by the `store_products` row id,
 /// scoped to the resolved store (a listing of another store is absent —
 /// the `do_new` / `do_save` / `do_delete` `id=` addresses). `Ok(None)`
-/// when the id is unknown or the store-scoped; `Err` when the listing
+/// when the id is unknown or is another store's listing; `Err` when the
+/// listing
 /// stands but its product row is gone (a data-shape error the caller
 /// degrades with its generic arm).
 pub fn find_listing(
