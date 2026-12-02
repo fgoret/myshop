@@ -508,10 +508,13 @@ fn checkout_page(mut ctx: ShopEnv) -> AppResponse {
 /// major→minor re-derivation, the fresh `ST-` number, spec §9.12's
 /// statuses, the `'manual'` checkout session), then the cart is
 /// cleared (the bag key rewritten to `""` — ticket 10's clear seam)
-/// and the response is the 302 to `c=order` + `num` with the `Set-
-/// Cookie` write-back. A placement failure (the amounts out of the
-/// i32 pipeline / the transaction error) flashes + re-renders like a
-/// validation failure — the cart stands.
+/// and the response navigates to `c=order` + `num` with the `Set-
+/// Cookie` write-back — classic 302 / htmx 200 + `HX-Redirect`
+/// (ADR-0008, the office `success` seam's shape — the bare-302
+/// htmx arm's nested-document swap is the ticket-15 e2e fix). A
+/// placement failure (the amounts out of the i32 pipeline / the
+/// transaction error) flashes + re-renders like a validation
+/// failure — the cart stands.
 fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
     let slug = ctx
@@ -568,10 +571,20 @@ fn place_order_action(mut ctx: ShopEnv) -> AppResponse {
                 Ok(number) => {
                     let session_id = cart::save_cart(ctx.req, &slug, &[], None);
                     let cookie = session_bag::session_cookie(&session_id);
-                    return AppResponse::redirect(
-                        views::order_href(&number, ctx.store.as_ref()),
-                        Some(cookie),
-                    );
+                    let target = views::order_href(&number, ctx.store.as_ref());
+                    // Htmx-aware navigation (ADR-0008, the office
+                    // `success` seam's shape): the htmx wire answers
+                    // 200 + Set-Cookie + HX-Redirect on the empty body
+                    // — htmx navigates the whole page to the order
+                    // location. A bare 302 over the htmx wire would be
+                    // followed and its full order document swapped
+                    // into `#checkout-region` (the nested-document DOM
+                    // anomaly the ticket-15 e2e exposed).
+                    return if ctx.req.hx_request {
+                        AppResponse::html_hx("", Some(cookie), Some(target))
+                    } else {
+                        AppResponse::redirect(target, Some(cookie))
+                    };
                 }
                 Err(checkout::PlaceError::AmountTooLarge) => {
                     eprintln!("myshop: shop: the cart's amounts are out of the i32 pipeline");
