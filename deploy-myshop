@@ -1,0 +1,449 @@
+#!/usr/bin/env bash
+#
+# deploy-myshop — rebuild + deploy the fully-static, UNSTRIPPED myshop true-CGI
+# HTML binary (spec §7; the myshop re-prefix of spider7's `deploy-app`).
+#
+# Same ADR-0006 build shape as `deploy-app`:
+#
+#   * `cargo rustc` (NOT a global RUSTFLAGS) — the extra `-C` flags apply only
+#     to the final binary. The package is `app`, the binary target `myshop`
+#     (the `[[bin]]` in crates/app/Cargo.toml), hence `-p app --bin myshop`.
+#   * `-C target-feature=+crt-static -C link-args=-static` — link the C runtime
+#     + system libs (glibc, zlib) statically.
+#   * `-C relocation-model=static` (non-PIE) — rustc's default static-PIE link
+#     is rejected by glibc's non-PIC static libc.a.
+#   * `-C debuginfo=2 -C strip=none` — keep DWARF so the memory guard's trip
+#     backtrace (crates/app/src/allocator.rs) carries symbolized frames; the
+#     [5 mem-guard trip] smoke check asserts a `myshop::` frame, which a
+#     stripped build would not print.
+#
+# The result is verified to be BOTH statically linked and unstripped before it
+# is installed. Install = the binary at $TARGET + `rsync -a --delete` of the
+# static tree + the sessions dir (spec §4.4: "created by deploy").
+#
+# The five smoke checks are spec §7's (ticket 14's acceptance), the myshop
+# re-prefix of `deploy-app`'s five:
+#
+#   1. no-DB 404 for `m=bogus` — the unknown-`m` 404 fires before any DB
+#      connect; the env points at an absent schema, so a binary that DID try
+#      to connect would fail.
+#   2. storefront home + office pages' asset links resolve against the
+#      installed static tree — every `/myshop/static/…` ref in the two pages
+#      must exist in the installed tree AND serve 200 from the vhost
+#      (Apache at http://myshop/, DocumentRoot = the install dir).
+#   3. media route returns the census PNG bytes + Content-Type — the served
+#      body is diffed against the `storefront_media` row's stored `sha256` /
+#      `byte_size` (independent of the in-app generator), on `test-myshop`.
+#   4. live office theme-save + storefront `do_place` checkout against
+#      `test-myshop` via the socket, throwaway `MYSHOP_SESSIONS_DIR`.
+#   5. memory-guard trip → exit 101 with a symbolized `myshop::` frame
+#      (MYSHOP_MEM_LIMIT=1 — myshop's re-prefix of SPIDER7_MEM_LIMIT=1).
+#
+# Usage:
+#   ./deploy-myshop                 # build + install to /opt/www/myshop/myshop.cgi
+#   ./deploy-myshop --smoke         # …and run the five local smoke checks
+#   ./deploy-myshop -t /other/path  # install to a different path (static at
+#                                   # /other/static/, sessions at /other/sessions/)
+#   ./deploy-myshop --no-install    # build + verify only; print the binary path
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+CARGO="${CARGO:-cargo}"
+PKG="app"
+BIN_NAME="myshop"
+PROFILE="release"
+DEFAULT_TARGET="/opt/www/myshop/myshop.cgi"
+STATIC_SRC="crates/app/static"
+# The vhost (sites-enabled/myshop.conf, user-managed): DocumentRoot
+# /opt/www/myshop, `DirectoryIndex myshop.cgi`, `+ExecCGI`. The app's
+# in-page asset refs carry the `/myshop` site prefix (spider7's `/spider7`
+# URL prefix shape); against this vhost the installed tree itself is
+# served at http://myshop/static/…, so the refs' site prefix is stripped
+# for the 200 probe (check 2) and the page is fetched from the installed
+# binary directly.
+DEFAULT_HOST="http://myshop"
+
+# The local MySQL (spec §4.3): user `fg` over the unix socket, no password.
+MYSQL_SOCKET="/run/mysqld/mysqld.sock"
+MYSQL_USER="fg"
+TEST_DB="test-myshop"
+
+TARGET="$DEFAULT_TARGET"
+SMOKE=0
+DO_INSTALL=1
+
+usage() {
+  cat <<'EOF'
+deploy-myshop — rebuild + deploy the fully-static, unstripped myshop true-CGI HTML binary
+
+Usage:
+  ./deploy-myshop [options]
+
+Options:
+  -t, --target PATH   install path (default: /opt/www/myshop/myshop.cgi); the
+                      static tree is rsynced to <dirname>/static/ and the
+                      sessions dir created at <dirname>/sessions/ alongside it
+      --smoke         run the five spec §7 smoke checks against the installed
+                      binary (local only)
+      --no-install    build + verify only; print the binary path (no copy)
+  -h, --help          show this help
+
+Environment:
+  CARGO               cargo binary to use (default: cargo)
+
+The binary is built as a self-contained static ELF (glibc + zlib linked
+statically, non-PIE, DWARF kept for the memory guard's trip backtrace — the
+same ADR-0006 shape as spider7's deploy-app) and verified to be both
+statically linked and unstripped before install. The unstripped shape is
+load-bearing: the [5 mem-guard trip] smoke check asserts a symbolized
+`myshop::` frame, which a stripped build would not print.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -t|--target)      TARGET="$2"; shift 2 ;;
+    -t=*|--target=*)  TARGET="${1#*=}"; shift ;;
+    --smoke)          SMOKE=1; shift ;;
+    --no-install)     DO_INSTALL=0; shift ;;
+    -h|--help)        usage; exit 0 ;;
+    -*)               echo "error: unknown option: $1" >&2; usage; exit 2 ;;
+    *)                echo "error: unexpected argument: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+OUT="$SCRIPT_DIR/target/${PROFILE}/${BIN_NAME}"
+
+echo "==> building static ${PROFILE} ${BIN_NAME} binary"
+"$CARGO" rustc --"${PROFILE}" -p "$PKG" --bin "$BIN_NAME" -- \
+  -C target-feature=+crt-static \
+  -C relocation-model=static \
+  -C link-args=-static \
+  -C debuginfo=2 \
+  -C strip=none
+
+[[ -f "$OUT" ]] || { echo "error: build did not produce $OUT" >&2; exit 1; }
+
+echo "==> verifying statically linked + unstripped"
+FILE_OUT="$(file -b "$OUT")"
+LDD_OUT="$(ldd "$OUT" 2>&1 || true)"
+echo "    $FILE_OUT"
+grep -q 'statically linked' <<<"$FILE_OUT" \
+  || { echo "error: not statically linked" >&2; exit 1; }
+grep -qi 'not a dynamic executable' <<<"$LDD_OUT" \
+  || { echo "error: still dynamic ($LDD_OUT)" >&2; exit 1; }
+# Unstripped is load-bearing: the memory guard's trip backtrace (check 5)
+# symbolizes off the ELF symtab + DWARF, which `strip` would drop.
+grep -q 'not stripped' <<<"$FILE_OUT" \
+  || { echo "error: stripped — the guard's trip backtrace would be symbol-less" >&2; exit 1; }
+
+if [[ $DO_INSTALL -eq 1 ]]; then
+  echo "==> installing $OUT -> $TARGET"
+  if ! mkdir -p "$(dirname "$TARGET")" 2>/dev/null; then
+    echo "error: cannot create $(dirname "$TARGET") (try: sudo $(dirname "$TARGET"))" >&2
+    exit 1
+  fi
+  cp -f "$OUT" "$TARGET"
+  chmod 0755 "$TARGET"
+  echo "    $(ls -la "$TARGET")"
+  # The static tree: we fully own <dirname>/static/, so --delete sweeps stale
+  # assets (and the ticket-04 proof-only placeholder.txt).
+  echo "==> installing static tree -> $(dirname "$TARGET")/static/"
+  if ! rsync -a --delete "$STATIC_SRC/" "$(dirname "$TARGET")/static/"; then
+    echo "error: rsync of $STATIC_SRC to $(dirname "$TARGET")/static/ failed" >&2
+    exit 1
+  fi
+  # The sessions dir (spec §4.4: created by deploy; OnDisk sessions).
+  echo "==> ensuring sessions dir -> $(dirname "$TARGET")/sessions/"
+  mkdir -p "$(dirname "$TARGET")/sessions"
+  CHECK_BIN="$TARGET"
+else
+  echo "==> --no-install: built binary at $OUT"
+  CHECK_BIN="$OUT"
+fi
+
+# --- smoke helpers ----------------------------------------------------------
+
+# ok/fail with the check name in the output, expected-vs-actual on failure.
+pass() { echo "    [$1] ok"; }
+fail() {
+  echo "    [$1] FAIL: $2" >&2
+  exit 1
+}
+
+# The Apache routing vars every spawn shares (the myshop vhost; the app
+# ignores SCRIPT_NAME/PATH_INFO but they mirror what Apache passes for a
+# DirectoryIndex/CGI request).
+CGI_ROUTE=(SCRIPT_NAME=/myshop.cgi PATH_INFO= HTTP_HOST=myshop)
+
+# Spawn the binary in a clean CGI environment (env -i — the check is
+# hermetic: nothing from this shell leaks in).
+cgi_get() { # cgi_get QUERY EXTRA_ENV...
+  local q="$1"; shift
+  env -i REQUEST_METHOD=GET CONTENT_LENGTH=0 "${CGI_ROUTE[@]}" \
+    "QUERY_STRING=$q" "$@" "$CHECK_BIN" 2>/dev/null
+}
+
+# cgi_post QUERY BODY EXTRA_ENV... — form-encoded body on stdin with
+# CONTENT_LENGTH/CONTENT_TYPE set (the cgi_harness spawn_cgi_post shape).
+cgi_post() { # cgi_post QUERY BODY EXTRA_ENV...
+  local q="$1" body="$2"; shift 2
+  printf '%s' "$body" | env -i REQUEST_METHOD=POST \
+    CONTENT_TYPE=application/x-www-form-urlencoded CONTENT_LENGTH="${#body}" \
+    "${CGI_ROUTE[@]}" "QUERY_STRING=$q" "$@" "$CHECK_BIN" 2>/dev/null
+}
+
+# One-row DB read over the local socket: `db_row "SELECT …"` → the row as
+# one tab-separated string (empty → the query returned no row). mysql's
+# stderr is surfaced on a non-zero exit so the caller's fail message can
+# name the real reason (socket down vs absent row).
+db_row() {
+  local err_file rc=0
+  # stderr to a side file (a `$(…)` capture would swallow the row's stdout
+  # too); the row itself flows to the caller's substitution untouched.
+  err_file="$(mktemp -t myshop-smoke-mysqldbg.XXXXXX)"
+  mysql -S "$MYSQL_SOCKET" -u"$MYSQL_USER" -N -B -e "$1" 2>"$err_file" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "db_row: mysql: $(cat "$err_file")" >&2
+    rm -f "$err_file"
+    return 1
+  fi
+  rm -f "$err_file"
+  return 0
+}
+
+# The mshop session id out of a `Set-Cookie: mshop=<id>; Path=/; HttpOnly`
+# header block (the exact cookie literal, session_bag::session_cookie).
+cookie_id() {
+  grep -oE 'Set-Cookie: mshop=[^;]+' <<<"$1" | head -n1 | sed 's/Set-Cookie: mshop=//'
+}
+
+if [[ $SMOKE -eq 1 ]]; then
+  echo "==> smoke tests (local, against $CHECK_BIN)"
+
+  # Sweep the smoke's scratch targets on ANY exit (a fail() in the middle
+  # of a check must not leave the media temps or the throwaway sessions
+  # dir behind — re-runs start clean either way).
+  media_out=""
+  body_file=""
+  SESSIONS_DIR=""
+  trap 'rc=$?; rm -f "${media_out:-}" "${body_file:-}"; rm -rf "${SESSIONS_DIR:-}"; exit $rc' EXIT
+
+  # 1. No-DB unknown module: the router's unknown-`m` 404 fires before any
+  # DB connect. The env points at an ABSENT schema (myshop-smoke-nodb), so
+  # a binary that tried to connect would answer a degrade/500 instead of a
+  # clean 404.
+  out="$(cgi_get "m=bogus" MYSHOP_DB_NAME=myshop-smoke-nodb)"
+  if grep -q 'Status: 404' <<<"$out" && grep -q 'Content-Type: text/html' <<<"$out"; then
+    pass "1 no-DB unknown-m 404"
+  else
+    fail "1 no-DB unknown-m 404" "expected Status: 404 + text/html for m=bogus (no DB); wire: $out"
+  fi
+
+  # 2. Asset links resolve against the installed static tree: fetch the
+  # storefront home (the census default store) + the office home + the
+  # minified-libs storefront home through the installed binary, extract
+  # every /myshop/static/… ref, and require each to (a) exist non-empty in
+  # the installed tree and (b) serve 200 from the vhost (the installed
+  # tree IS the vhost's DocumentRoot, so the ref's /myshop site prefix
+  # strips to http://myshop/static/…). The MYSHOP_SEND_MINIFIED_LIBS=1 arm
+  # covers the minified htmx/FA twins in the same pass. (With --no-install
+  # the tree asserted is the last-installed one — the spec check is
+  # defined against the install.)
+  install_static="$(dirname "$TARGET")/static"
+  home_out="$(cgi_get "m=shop&c=home" MYSHOP_DB_NAME="$TEST_DB")"
+  office_out="$(cgi_get "m=office&c=home" MYSHOP_DB_NAME="$TEST_DB")"
+  home_min_out="$(cgi_get "m=shop&c=home" MYSHOP_DB_NAME="$TEST_DB" MYSHOP_SEND_MINIFIED_LIBS=1)"
+  for p in "$home_out" "$office_out" "$home_min_out"; do
+    grep -q 'Status: 200' <<<"$p" \
+      || fail "2 asset links" "expected Status: 200 from the page fetch; wire: $p"
+  done
+  ref_re="/myshop/static/[^\"'<>[:space:]]+"
+  assets="$( { grep -oE "$ref_re" <<<"$home_out"; grep -oE "$ref_re" <<<"$office_out";
+               grep -oE "$ref_re" <<<"$home_min_out"; } | sort -u )"
+  asset_count="$(grep -c . <<<"$assets" || true)"
+  [[ $asset_count -ge 10 ]] \
+    || fail "2 asset links" "expected >= 10 distinct asset refs across the unminified + minified heads; found $asset_count:
+$(cat <<<"$assets")"
+  while IFS= read -r ref; do
+    rel="${ref#/myshop/static/}"
+    [[ -s "$install_static/$rel" ]] \
+      || fail "2 asset links" "asset ref $ref missing/empty in the installed tree ($install_static/$rel)"
+    # The vhost 200 probe (default install only — a -t target names its own
+    # host mapping).
+    if [[ "$TARGET" == "$DEFAULT_TARGET" ]]; then
+      # -sS without -f: any HTTP answer (404/500) is reported as its code;
+      # a connection failure reports 000 either way.
+      code="$(curl -sS -o /dev/null -w '%{http_code}' "${DEFAULT_HOST}/static/${rel}")" \
+        || code="000"
+      [[ "$code" == "200" ]] \
+        || fail "2 asset links" "asset ref $ref expected 200 from ${DEFAULT_HOST}/static/${rel}; got $code"
+    fi
+  done <<<"$assets"
+  pass "2 asset links: $asset_count refs resolve in the installed tree + serve 200"
+
+  # 3. Media route: the c=media binary answers the census PNG bytes with the
+  # row's Content-Type. The pin is against the DB row's STORED sha256 /
+  # byte_size (independent of the in-app generator), with the census
+  # storage_key as the row identity.
+  media_out="$(mktemp -t myshop-smoke-media.XXXXXX)"
+  # The binary body must reach the file intact, so this spawn redirects
+  # stdout instead of using $(cgi_get …) (bash strips NUL bytes from
+  # command substitution).
+  env -i REQUEST_METHOD=GET CONTENT_LENGTH=0 "${CGI_ROUTE[@]}" \
+    "QUERY_STRING=m=shop&c=media&id=1" \
+    MYSHOP_DB_NAME="$TEST_DB" "$CHECK_BIN" >"$media_out" 2>/dev/null
+  # The binary wire is exactly "Status: NNN\r\nContent-Type: <mime>\r\n
+  # \r\n<body>" (framework/response.rs — no Set-Cookie on the Binary arm),
+  # so parse the two header lines as text and compute the header length
+  # arithmetically (binary-safe; grep -b's line-spanning CRLF offsets are
+  # not, and the body is split off with tail from the exact byte).
+  hdr_status="$(sed -n '1s/\r$//p' "$media_out")"
+  hdr_ct="$(sed -n '2s/\r$//p' "$media_out")"
+  [[ "$hdr_status" == "Status: 200" ]] \
+    || { fail "3 media bytes" "expected Status: 200; header line 1: $hdr_status"; }
+  [[ "$hdr_ct" == "Content-Type: image/png" ]] \
+    || { fail "3 media bytes" "expected Content-Type: image/png; header line 2: $hdr_ct"; }
+  header_len=$(( ${#hdr_status} + 2 + ${#hdr_ct} + 2 + 2 ))
+  body_file="$(mktemp -t myshop-smoke-media-body.XXXXXX)"
+  tail -c +$((header_len + 1)) "$media_out" >"$body_file"
+  row="$(db_row "SELECT storage_key, sha256, byte_size FROM \`$TEST_DB\`.storefront_media WHERE id=1")" \
+    || fail "3 media bytes" "no media row id=1 in $TEST_DB (census seed required)"
+  read -r db_key db_sha db_size <<<"$row"
+  [[ "$db_key" == "media/altura/product-00.png" ]] \
+    || fail "3 media bytes" "census pin drift: media row 1 storage_key=$db_key (expected media/altura/product-00.png)"
+  actual_sha="$(sha256sum "$body_file" | cut -d' ' -f1)"
+  actual_size="$(stat -c%s "$body_file")"
+  [[ "$actual_sha" == "$db_sha" ]] \
+    || fail "3 media bytes" "served sha256 $actual_sha != stored $db_sha for $db_key"
+  [[ "$actual_size" -eq "$db_size" ]] \
+    || fail "3 media bytes" "served size $actual_size != stored byte_size $db_size for $db_key"
+  pass "3 media bytes: $actual_size B, sha256 ${actual_sha:0:12}… == the stored row for $db_key"
+
+  # 4. Live writes against $TEST_DB via the socket, throwaway sessions dir
+  # (spec §7 check 4): the office theme-save (upsert + the cross-surface
+  # storefront re-render + the flash on the followed page, then the census
+  # restore) and the storefront do_place (cart seed → place → the three
+  # order rows + the followed order page).
+  SESSIONS_DIR="/tmp/myshop-smoke-sessions"
+  rm -rf "$SESSIONS_DIR"
+  mkdir -p "$SESSIONS_DIR"
+  dbenv=(MYSHOP_DB_NAME="$TEST_DB" MYSHOP_SESSIONS_DIR="$SESSIONS_DIR")
+
+  # The kinema store's current theme_settings key (one row per store).
+  kinema_theme_key() {
+    db_row "SELECT ts.theme_key FROM \`$TEST_DB\`.theme_settings ts
+            JOIN \`$TEST_DB\`.stores st ON st.id = ts.store_id
+            WHERE st.store_slug = 'kinema'"
+  }
+
+  # 4a. Office theme save: flip the kinema store's theme to hedgerow.
+  out="$(cgi_post "m=office&c=themes&a=do_select&s=kinema" "theme=hedgerow" "${dbenv[@]}")"
+  grep -q 'Status: 302' <<<"$out" \
+    || fail "4a office theme-save" "do_select expected Status: 302; wire: $out"
+  grep -q 'Location: ?m=office&c=themes&s=kinema' <<<"$out" \
+    || fail "4a office theme-save" "do_select expected Location back to the themes screen; wire: $out"
+  sid="$(cookie_id "$out")"
+  [[ -n "$sid" ]] \
+    || fail "4a office theme-save" "do_select expected a Set-Cookie mshop session; wire: $out"
+  key="$(kinema_theme_key)" \
+    || fail "4a office theme-save" "theme row read failed (socket $MYSQL_SOCKET up? $TEST_DB seeded?)"
+  [[ "$key" == "hedgerow" ]] \
+    || fail "4a office theme-save" "theme upsert expected theme_key=hedgerow for kinema; got: $key"
+  # Cross-surface: the storefront's next render picks the new key up.
+  home_out="$(cgi_get "m=shop&c=home&s=kinema" "${dbenv[@]}")"
+  grep -q 'data-theme="hedgerow"' <<<"$home_out" \
+    || fail "4a office theme-save" "storefront s=kinema expected data-theme=\"hedgerow\" after the upsert"
+  # The flash on the followed page (the classic wire: the flash saves to the
+  # session and rides the next full-page render's .flash-message hook).
+  follow="$(cgi_get "m=office&c=themes&s=kinema" HTTP_COOKIE="mshop=$sid" "${dbenv[@]}")"
+  grep -q 'Theme set to Hedgerow' <<<"$follow" \
+    || fail "4a office theme-save" "followed themes page expected the 'Theme set to Hedgerow' flash"
+  # Restore the census pin (kinema → kinema) so the spawn pins stay green.
+  out="$(cgi_post "m=office&c=themes&a=do_select&s=kinema" "theme=kinema" "${dbenv[@]}")"
+  grep -q 'Status: 302' <<<"$out" \
+    || fail "4a office theme-save" "theme restore expected Status: 302; wire: $out"
+  key="$(kinema_theme_key)" \
+    || fail "4a office theme-save" "theme row read failed (socket $MYSQL_SOCKET up? $TEST_DB seeded?)"
+  [[ "$key" == "kinema" ]] \
+    || fail "4a office theme-save" "theme restore expected theme_key=kinema for kinema; got: $key"
+  pass "4a office theme-save: upsert + cross-surface re-render + flash, census restored"
+
+  # 4b. Storefront do_place: seed the cart with the classic GET do_add
+  # (product 1, the census "Table Lamp", THB 150.00), capture the mshop
+  # cookie, place the order with name + email, and verify the three order
+  # rows + the followed order page.
+  out="$(cgi_get "m=shop&c=cart&a=do_add&id=1&s=altura" "${dbenv[@]}")"
+  grep -q 'Status: 302' <<<"$out" \
+    || fail "4b storefront do_place" "cart do_add expected Status: 302; wire: $out"
+  grep -q 'Location: ?m=shop&c=cart&s=altura' <<<"$out" \
+    || fail "4b storefront do_place" "cart do_add expected Location back to the cart; wire: $out"
+  cart_sid="$(cookie_id "$out")"
+  [[ -n "$cart_sid" ]] \
+    || fail "4b storefront do_place" "cart do_add expected a Set-Cookie mshop session; wire: $out"
+  body="name=Smoke%20Buyer&email=smoke%40example.com"
+  out="$(cgi_post "m=shop&c=checkout&a=do_place&s=altura" "$body" HTTP_COOKIE="mshop=$cart_sid" "${dbenv[@]}")"
+  grep -q 'Status: 302' <<<"$out" \
+    || fail "4b storefront do_place" "do_place expected Status: 302; wire: $out"
+  num="$(grep -oE 'ST-[0-9A-F]{12}' <<<"$out" | head -n1)"
+  [[ -n "$num" ]] \
+    || fail "4b storefront do_place" "do_place Location expected the order number ?m=shop&c=order&num=ST-…&s=altura; wire: $out"
+  grep -q "Location: ?m=shop&c=order&num=$num&s=altura" <<<"$out" \
+    || fail "4b storefront do_place" "do_place Location wrong for $num; wire: $out"
+  grep -q 'Set-Cookie: mshop=' <<<"$out" \
+    || fail "4b storefront do_place" "do_place expected the cleared-cart Set-Cookie write-back; wire: $out"
+  row="$(db_row "SELECT status, payment_status, delivery_status, customer_name, customer_email
+                 FROM \`$TEST_DB\`.orders WHERE order_number = '$num'")" \
+    || fail "4b storefront do_place" "orders row read failed for $num (socket up?)"
+  [[ "$row" == "$(printf 'pending\tunpaid\tpending\tSmoke Buyer\tsmoke@example.com')" ]] \
+    || fail "4b storefront do_place" "orders row wrong for $num: $row"
+  row="$(db_row "SELECT oi.product_name, oi.quantity, oi.unit_price_minor, oi.line_total_minor
+                 FROM \`$TEST_DB\`.order_items oi
+                 JOIN \`$TEST_DB\`.orders o ON o.id = oi.order_id
+                 WHERE o.order_number = '$num'")" \
+    || fail "4b storefront do_place" "order_items row read failed for $num (socket up?)"
+  [[ "$row" == "$(printf 'Table Lamp\t1\t15000\t15000')" ]] \
+    || fail "4b storefront do_place" "order_items row wrong for $num: $row"
+  row="$(db_row "SELECT cs.provider, cs.status
+                 FROM \`$TEST_DB\`.checkout_sessions cs
+                 JOIN \`$TEST_DB\`.orders o ON o.id = cs.order_id
+                 WHERE o.order_number = '$num'")" \
+    || fail "4b storefront do_place" "checkout_sessions row read failed for $num (socket up?)"
+  [[ "$row" == "$(printf 'manual\tcreated')" ]] \
+    || fail "4b storefront do_place" "checkout_sessions row wrong for $num: $row"
+  follow="$(cgi_get "m=shop&c=order&num=$num" "${dbenv[@]}")"
+  grep -q 'Status: 200' <<<"$follow" \
+    || fail "4b storefront do_place" "followed order page expected Status: 200 for $num; wire: $follow"
+  grep -q "$num" <<<"$follow" \
+    || fail "4b storefront do_place" "followed order page expected to carry the order number $num"
+  grep -q 'Payment pending' <<<"$follow" \
+    || fail "4b storefront do_place" "followed order page expected the payment-pending banner for the fresh order"
+  pass "4b storefront do_place: order $num placed (orders/order_items/checkout_sessions verified) + followed page"
+
+  # 5. Memory-guard trip: MYSHOP_MEM_LIMIT=1 makes the counting global
+  # allocator (crates/app/src/allocator.rs) trip on the first heap
+  # allocation inside main — route- and build-box-independent (no DB, no
+  # QUERY_STRING). Pinned expectations: exit 101, the exact [CRITICAL]
+  # first stderr line, and at least one symbolized `myshop::` frame — the
+  # unstripped + DWARF build shape above exists to guarantee it.
+  rc=0
+  err="$(env -i REQUEST_METHOD=GET CONTENT_LENGTH=0 "${CGI_ROUTE[@]}" \
+    MYSHOP_MEM_LIMIT=1 \
+    "$CHECK_BIN" 2>&1 >/dev/null)" || rc=$?
+  if [[ $rc -eq 101 ]] \
+    && [[ "$(head -n1 <<<"$err")" == "[CRITICAL] Memory limit of 1 bytes exceeded!" ]] \
+    && grep -q 'myshop::' <<<"$err"; then
+    pass "5 mem-guard trip: exit 101, symbolized myshop:: frame"
+  else
+    {
+      echo "    [5 mem-guard trip] FAIL: rc=$rc (expected 101), stderr head:"
+      head -12 <<<"$err"
+    } >&2
+    exit 1
+  fi
+fi
+
+echo "==> done"
