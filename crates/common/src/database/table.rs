@@ -1128,8 +1128,10 @@ impl<P: DBModel + 'static> AnyTable for View<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::field::{IndexMode, IntField, StringField};
-    use crate::framework::model::Value;
+    use crate::database::field::{
+        IndexMode, IntField, OptDateTimeField, OptDecimalField, OptStringField, StringField,
+    };
+    use crate::framework::model::{Model, Value};
 
     /// A map-backed model so tests can set arbitrary field values.
     #[derive(Debug, Clone, Default)]
@@ -1292,6 +1294,62 @@ mod tests {
         assert!(!rec.class_name().is_empty());
         // Search by field name works through the trait object.
         assert!(t.search_field("id").is_some());
+    }
+
+    /// A table carrying nullable `Opt*` fields, to pin the NULL-populate path
+    /// no other table.rs test exercises.
+    fn nullable_table() -> RegularTable<M> {
+        RegularTable::new(
+            "widgets",
+            vec![
+                Rc::new(IntField::new("id", IndexMode::Primary)),
+                Rc::new(OptStringField::new("product_id", 50).varchar(true)),
+                Rc::new(OptDecimalField::new("price", 15, 2)),
+                Rc::new(OptDateTimeField::new("created_at")),
+            ],
+            M::default,
+        )
+    }
+
+    #[test]
+    fn populate_maps_null_cells_to_opt_none() {
+        let t = nullable_table();
+        // SQL NULL cells must land as `Opt*(None)`, not as `""` / `0` / a
+        // sentinel date — the pass-through every `find` / `find_all` row
+        // goes through.
+        let row = NamedRow::new(&[
+            ("id".into(), Some("7".into())),
+            ("product_id".into(), None),
+            ("price".into(), None),
+            ("created_at".into(), Some("2018-04-10 12:34:56".into())),
+        ]);
+        let mut rec = M::default();
+        t.populate(&row, &mut rec).unwrap();
+        assert_eq!(rec.get_field("id"), Value::Int(7));
+        assert_eq!(rec.get_field("product_id"), Value::OptString(None));
+        assert_eq!(rec.get_field("price"), Value::OptDecimal(None));
+        assert!(matches!(
+            rec.get_field("created_at"),
+            Value::OptDateTime(Some(_))
+        ));
+        // The non-NULL arms keep their values (and a NULL datetime is `None`).
+        let row = NamedRow::new(&[
+            ("id".into(), Some("7".into())),
+            ("product_id".into(), Some("ext-9".into())),
+            ("price".into(), Some("19.99".into())),
+            ("created_at".into(), None),
+        ]);
+        let mut rec = M::default();
+        t.populate(&row, &mut rec).unwrap();
+        assert_eq!(
+            rec.get_field("product_id"),
+            Value::OptString(Some("ext-9".into()))
+        );
+        assert_eq!(
+            rec.get_field("price"),
+            Value::OptDecimal(Some(Decimal::new(1999, 2)))
+        );
+        assert_eq!(rec.get_field("created_at"), Value::OptDateTime(None));
     }
 
     #[test]

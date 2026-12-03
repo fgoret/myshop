@@ -203,6 +203,7 @@ dependencies = [
  "indexmap",
  "md5",
  "mysql",
+ "mysql_common",
  "regex",
  "rust_decimal",
  "serde",

@@ -2816,4 +2816,112 @@ mod tests {
         assert!(fields_equal(&ts, &TimeField::new("t", true)));
         assert!(!fields_equal(&ts, &StringField::new("t", 8)));
     }
+
+    #[test]
+    fn opt_string_null_extract_populate_and_json() {
+        #[derive(Debug, Default)]
+        struct M(Option<String>);
+        impl Model for M {
+            fn get_field(&self, _n: &str) -> Value {
+                Value::OptString(self.0.clone())
+            }
+            fn set_field(&mut self, _n: &str, v: Value) {
+                self.0 = match v {
+                    Value::OptString(s) => s,
+                    _ => None,
+                };
+            }
+            fn opt_field(&self, _n: &str) -> Option<Value> {
+                Some(Value::OptString(self.0.clone()))
+            }
+        }
+        let f = OptStringField::new("x", 50);
+        // A NULL record value emits the `col = null` fragment (the `None` arm
+        // no other extract test reaches — non-Opt fields cannot be null).
+        assert_eq!(f.extract(&M(None)).unwrap(), "x = null");
+        // The `Some` arm: `take(size)` of the RAW value (no trim), quoted.
+        let f5 = OptStringField::new("x", 5);
+        assert_eq!(
+            f5.extract(&M(Some("  hello  ".into()))).unwrap(),
+            "x = '  hel'"
+        );
+
+        // A NULL cell populates `OptString(None)`, a value populates `Some`.
+        let mut m = M(Default::default());
+        f.populate(&NamedRow::new(&[("x".into(), None)]), &mut m).unwrap();
+        assert!(m.0.is_none());
+        f.populate(
+            &NamedRow::new(&[("x".into(), Some("abc".into()))]),
+            &mut m,
+        )
+        .unwrap();
+        assert_eq!(m.0, Some("abc".into()));
+
+        // JSON null <-> None, JSON string <-> Some.
+        let mut m = M(Default::default());
+        f.from_js(&JSon::parse(r#"{"x": null}"#).unwrap(), &mut m);
+        assert!(m.0.is_none());
+        assert!(matches!(f.to_js(&m), JSon::Null));
+        f.from_js(&JSon::parse(r#"{"x": "abc"}"#).unwrap(), &mut m);
+        assert_eq!(m.0, Some("abc".into()));
+        assert_eq!(f.to_js(&m), JSon::String("abc".into()));
+
+        // An empty open-model value is NULL.
+        let mut validation = Validation::new();
+        let mut m = M(Default::default());
+        f.open_to_model("", &mut m, &mut validation);
+        assert!(m.0.is_none());
+    }
+
+    #[test]
+    fn opt_double_null_extract() {
+        #[derive(Debug, Default)]
+        struct M(Option<f64>);
+        impl Model for M {
+            fn get_field(&self, _n: &str) -> Value {
+                Value::OptDouble(self.0)
+            }
+            fn set_field(&mut self, _n: &str, v: Value) {
+                self.0 = match v {
+                    Value::OptDouble(d) => d,
+                    _ => None,
+                };
+            }
+            fn opt_field(&self, _n: &str) -> Option<Value> {
+                Some(Value::OptDouble(self.0))
+            }
+        }
+        let f = OptDoubleField::new("d");
+        assert_eq!(f.extract(&M(None)).unwrap(), "d = null");
+        assert_eq!(f.extract(&M(Some(3.5))).unwrap(), "d = 3.5");
+        // Whole values keep the Scala-style decimal point (`double_to_string`).
+        assert_eq!(f.extract(&M(Some(4.0))).unwrap(), "d = 4.0");
+    }
+
+    #[test]
+    fn opt_datetime_null_extract() {
+        #[derive(Debug, Default)]
+        struct M(Option<NaiveDateTime>);
+        impl Model for M {
+            fn get_field(&self, _n: &str) -> Value {
+                Value::OptDateTime(self.0)
+            }
+            fn set_field(&mut self, _n: &str, v: Value) {
+                self.0 = match v {
+                    Value::OptDateTime(d) => d,
+                    _ => None,
+                };
+            }
+            fn opt_field(&self, _n: &str) -> Option<Value> {
+                Some(Value::OptDateTime(self.0))
+            }
+        }
+        let f = OptDateTimeField::new("t");
+        assert_eq!(f.extract(&M(None)).unwrap(), "t = null");
+        let dt = datetime_utils::try_parse("2018-04-10 12:34:56").unwrap();
+        assert_eq!(
+            f.extract(&M(Some(dt))).unwrap(),
+            "t = '2018-04-10 12:34:56'"
+        );
+    }
 }
