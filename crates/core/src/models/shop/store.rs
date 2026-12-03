@@ -252,25 +252,6 @@ impl Model for Store {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            PLAN_KEY => Some(Value::String(self.plan_key.clone())),
-            STORE_NAME => Some(Value::String(self.store_name.clone())),
-            STORE_SLUG => Some(Value::String(self.store_slug.clone())),
-            BUSINESS_NAME => Some(Value::String(self.business_name.clone())),
-            SUPPORT_EMAIL => Some(Value::String(self.support_email.clone())),
-            CURRENCY => Some(Value::String(self.currency.clone())),
-            STATUS => Some(Value::String(self.status.clone())),
-            SUBSCRIPTION_STATUS => Some(Value::String(self.subscription_status.clone())),
-            SETUP_COMPLETED => Some(Value::Boolean(self.setup_completed)),
-            PUBLISHED_AT => Some(Value::OptDateTime(self.published_at)),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for Store {}
@@ -419,11 +400,15 @@ mod tests {
     }
 
     #[test]
-    fn opt_field_covers_the_columns_and_misses_others() {
+    fn opt_value_covers_the_columns_and_misses_others() {
         let s = Store::default();
-        assert_eq!(s.opt_field(STORE_SLUG), Some(Value::String(String::new())));
+        let tbl = store_table();
+        assert_eq!(
+            tbl.opt_value(&s, STORE_SLUG),
+            Some(Value::String(String::new()))
+        );
         assert!(
-            s.opt_field("owner_user_id").is_none(),
+            tbl.opt_value(&s, "owner_user_id").is_none(),
             "the dropped reference column is not a field"
         );
     }

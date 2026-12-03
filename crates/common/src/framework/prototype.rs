@@ -172,7 +172,7 @@ mod tests {
         let p = EmptyPrototype;
         let m = p.build();
         assert_eq!(m.get_field("x"), Value::String(String::new()));
-        assert_eq!(m.opt_field("x"), None);
+        assert!(m.class_name().contains("ModelEmpty"));
     }
 
     #[test]

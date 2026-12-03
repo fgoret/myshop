@@ -27,7 +27,6 @@
 //! impl Model for MyModel {
 //!     fn get_field(&self, n: &str) -> Value { Value::String(n.into()) }
 //!     fn set_field(&mut self, _n: &str, _v: Value) {}
-//!     fn opt_field(&self, _n: &str) -> Option<Value> { None }
 //! }
 //! impl DBModel for MyModel {}
 //!

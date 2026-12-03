@@ -208,26 +208,6 @@ impl Model for StorefrontMedia {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            STORE_ID => Some(Value::Int(self.store_id)),
-            SLOT => Some(Value::String(self.slot.clone())),
-            STORAGE_KEY => Some(Value::String(self.storage_key.clone())),
-            ORIGINAL_NAME => Some(Value::String(self.original_name.clone())),
-            MIME_TYPE => Some(Value::String(self.mime_type.clone())),
-            BYTE_SIZE => Some(Value::Int(self.byte_size)),
-            WIDTH => Some(Value::Int(self.width)),
-            HEIGHT => Some(Value::Int(self.height)),
-            SHA256 => Some(Value::String(self.sha256.clone())),
-            ALT_TEXT => Some(Value::String(self.alt_text.clone())),
-            DELETED_AT => Some(Value::OptDateTime(self.deleted_at)),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for StorefrontMedia {}

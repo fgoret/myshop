@@ -630,7 +630,13 @@ mod tests {
     #[test]
     fn selected_value_arms_construct_and_match() {
         let model = SelectedValue::Model(Box::new(ModelEmpty));
-        assert!(matches!(&model, SelectedValue::Model(m) if m.opt_field("k").is_none()));
+        assert!(matches!(
+            &model,
+            SelectedValue::Model(m) if m.class_name().contains("ModelEmpty")
+        ));
+        // The arm guard is a field-presence check: the empty model knows no
+        // fields, so its `opt_field` is `None`.
+        assert!(ModelEmpty.opt_field("k").is_none());
         assert!(matches!(
             SelectedValue::Str("hi".into()),
             SelectedValue::Str(s) if s == "hi"

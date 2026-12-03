@@ -2647,9 +2647,6 @@ mod tests {
                     _ => 0,
                 };
             }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::Int(self.0))
-            }
         }
         let f = IntField::new("id", IndexMode::Primary);
         let m = M(42);
@@ -2674,9 +2671,6 @@ mod tests {
                     Value::String(s) => s,
                     _ => String::new(),
                 };
-            }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::String(self.0.clone()))
             }
         }
         let f = StringField::new("name", 3);
@@ -2706,9 +2700,6 @@ mod tests {
                     _ => false,
                 };
             }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::Boolean(self.0))
-            }
         }
         let mut m = M(false);
         f.open_to_model("y", &mut m, &mut validation);
@@ -2732,9 +2723,6 @@ mod tests {
                     Value::String(s) => s,
                     _ => String::new(),
                 };
-            }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::String(self.0.clone()))
             }
         }
         let mut m = M(String::new());
@@ -2831,9 +2819,6 @@ mod tests {
                     _ => None,
                 };
             }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::OptString(self.0.clone()))
-            }
         }
         let f = OptStringField::new("x", 50);
         // A NULL record value emits the `col = null` fragment (the `None` arm
@@ -2887,9 +2872,6 @@ mod tests {
                     _ => None,
                 };
             }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::OptDouble(self.0))
-            }
         }
         let f = OptDoubleField::new("d");
         assert_eq!(f.extract(&M(None)).unwrap(), "d = null");
@@ -2911,9 +2893,6 @@ mod tests {
                     Value::OptDateTime(d) => d,
                     _ => None,
                 };
-            }
-            fn opt_field(&self, _n: &str) -> Option<Value> {
-                Some(Value::OptDateTime(self.0))
             }
         }
         let f = OptDateTimeField::new("t");

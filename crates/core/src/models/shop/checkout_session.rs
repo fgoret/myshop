@@ -180,21 +180,6 @@ impl Model for CheckoutSession {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            STORE_ID => Some(Value::Int(self.store_id)),
-            ORDER_ID => Some(Value::Int(self.order_id)),
-            PROVIDER => Some(Value::String(self.provider.clone())),
-            PUBLIC_TOKEN_HASH => Some(Value::String(self.public_token_hash.clone())),
-            STATUS => Some(Value::String(self.status.clone())),
-            EXPIRES_AT => Some(Value::DateTime(self.expires_at)),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for CheckoutSession {}

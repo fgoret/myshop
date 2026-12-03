@@ -183,22 +183,6 @@ impl Model for Product {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            PRODUCT_ID => Some(Value::OptString(self.product_id.clone())),
-            NAME => Some(Value::OptString(self.name.clone())),
-            DESCRIPTION => Some(Value::String(self.description.clone())),
-            PRICE => Some(Value::OptDecimal(self.price)),
-            BILLING => Some(Value::OptString(self.billing.clone())),
-            IMAGE => Some(Value::OptString(self.image.clone())),
-            FILE => Some(Value::OptString(self.file.clone())),
-            CREATED_AT => Some(Value::OptDateTime(self.created_at)),
-            UPDATED_AT => Some(Value::OptDateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for Product {}

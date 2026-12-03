@@ -271,13 +271,6 @@ mod tests {
                 _ => {}
             }
         }
-        fn opt_field(&self, name: &str) -> Option<Value> {
-            match name {
-                "id" => Some(Value::Int(self.id)),
-                "name" => Some(Value::String(self.name.clone())),
-                _ => None,
-            }
-        }
     }
 
     fn table() -> TableWithUserTracking<AuditModel> {

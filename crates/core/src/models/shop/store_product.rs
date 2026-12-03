@@ -163,8 +163,10 @@ impl StoreProduct {
         if tbl.has_duplicates(db, self, &[STORE_ID, PRODUCT_ID])? {
             err.add_pair(PRODUCT_ID, "This product is already listed in this store");
         }
-        if matches!(self.opt_field(EXTERNAL_SLUG), Some(Value::OptString(Some(s))) if !s.is_empty())
-            && tbl.has_duplicates(db, self, &[STORE_ID, EXTERNAL_SLUG])?
+        if matches!(
+            tbl.opt_value(self, EXTERNAL_SLUG),
+            Some(Value::OptString(Some(s))) if !s.is_empty()
+        ) && tbl.has_duplicates(db, self, &[STORE_ID, EXTERNAL_SLUG])?
         {
             err.add_pair(EXTERNAL_SLUG, "This slug is already taken in this store");
         }
@@ -202,22 +204,6 @@ impl Model for StoreProduct {
             (CREATED_AT, Value::DateTime(d)) => self.created_at = d,
             (UPDATED_AT, Value::DateTime(d)) => self.updated_at = d,
             _ => {}
-        }
-    }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            STORE_ID => Some(Value::Int(self.store_id)),
-            PRODUCT_ID => Some(Value::Int(self.product_id)),
-            IS_VISIBLE => Some(Value::Boolean(self.is_visible)),
-            SORT_ORDER => Some(Value::Int(self.sort_order)),
-            EXTERNAL_SLUG => Some(Value::OptString(self.external_slug.clone())),
-            SEO_TITLE => Some(Value::String(self.seo_title.clone())),
-            SEO_DESCRIPTION => Some(Value::String(self.seo_description.clone())),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
         }
     }
 }
