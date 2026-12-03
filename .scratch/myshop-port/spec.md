@@ -107,7 +107,7 @@ deterministic). A store with no theme-settings row falls back to the `default` p
 | c / a | Page / action |
 |---|---|
 | `c=home` (default) | Office landing: store switcher, links to settings and products |
-| `c=settings` | Store settings form: store name, business name, currency, support email |
+| `c=settings` | Store settings form: store name, tagline, business name, currency, support email |
 | `c=settings` + `do_save` | POST: validate, save, flash |
 | `c=themes` | Theme picker: the available store themes with palette swatches; selecting one saves `theme_settings` for the store |
 | `c=products` | Product list for the store (image, name, price, visibility, sort order) |
@@ -201,8 +201,10 @@ indexmap, rust_decimal, base64, md5, mysql 28, image 0.25, maud 0.27 in `app`).
     No theme select (the store's theme is fixed — see §4.6).
   - **Office**: MyShop wordmark, **light/dark theme select** (localStorage,
     spider7's theme IIFE mechanism), `en`/`th` switcher, store switcher.
-  - **Landing** (`m=home`): minimal — wordmark, links into the default store and the
-    office.
+  - **Landing** (`m=home`): the wordmark + a bordered directory of the published
+    stores (each a whole-row link to that store's storefront home, showing
+    `store_name` + `tagline`) + a link into the office; the no-DB / empty
+    degrade is the directory's empty-state line (ticket 17).
 - Login/logout chrome dropped. Bank/fo-specific shell parts (sidebar accordion,
   module launcher) dropped; the launcher-card grid pattern is reused for the home
   featured-products section.
@@ -245,7 +247,7 @@ tables are dropped (flagged ↓). Column types: `numeric(20,0)` → `BIGINT`,
 
 | table (MyShop) | upstream source | columns kept | dropped ↓ |
 |---|---|---|---|
-| `stores` | `external_stores` | id, store_name, store_slug (UNIQUE), business_name, support_email, currency, status, plan_key, subscription_status, setup_completed, published_at, created_at, updated_at | owner_user_id (→ `users`) |
+| `stores` | `external_stores` | id, store_name, tagline, store_slug (UNIQUE), business_name, support_email, currency, status, plan_key, subscription_status, setup_completed, published_at, created_at, updated_at | owner_user_id (→ `users`) |
 | `products` | `products` | id, product_id, name, description, price `DECIMAL(15,2)`, billing, image, file, created_at, updated_at | seller_id (→ `users`) |
 | `store_products` | `external_store_products` | id, store_id, product_id, is_visible, sort_order, external_slug, seo_title, seo_description, created_at, updated_at; UNIQUE(store_id, product_id), UNIQUE(store_id, external_slug) | — |
 | `storefront_media` | `external_storefront_media` | id, store_id, slot, storage_key (UNIQUE), original_name, mime_type, byte_size, width, height, sha256, alt_text, deleted_at, created_at, updated_at | — |

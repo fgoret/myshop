@@ -6,6 +6,7 @@ Proof-of-concept Rust CGI port of the upstream storefront and settings office, b
 
 **Store**:
 One tenant's shop, a row in `stores` addressed by its `store_slug` (the `s=` URL param).
+Its `tagline` is the short directory copy the landing's store list shows for it.
 _Avoid_: tenant, business, shop
 
 **Storefront**:

@@ -59,6 +59,13 @@ truth for scope, routes, schema, theming, deploy, and tests is
     commit cadence `feat(…)` → `test(…)` → `docs(…)` per ticket.
 - **This effort carries execution into the map**: the `task` tickets are
   build/port steps, worked via `/implement ticket NN in myshop-port`.
+- **New scope (tickets 16–17, cut 2026-12-04)**: the landing (`m=home`) becomes
+  a bordered directory of the published stores (each a whole-row link to that
+  store's storefront home, showing `store_name` + `tagline`); a `stores.tagline`
+  column (`varchar(160) not null default ''`) is added and seeded in the census;
+  the office `c=settings` form gains the tagline field. Ticket 16 is the schema
+  + census foundation; ticket 17 is the landing directory + the office field
+  (blocked by 16).
 
 ## Decisions so far
 
