@@ -370,18 +370,34 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .module-card.inactive{ opacity:.65; cursor:not-allowed; }
 @media (max-width:48rem){ .module-group .cards{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
-/* The landing (`m=home`): the big wordmark + the two entry cards
-   (spec §4.5 — minimal: wordmark, links into the default store and the
-   office). */
+/* The landing (`m=home`, ticket 17): the big wordmark + the bordered
+   store directory (each row a whole-row link to that store's storefront
+   home — name + muted tagline) + the compact link into the office
+   (spec §4.5). Token-only, on the `.card` / group-title conventions. */
 .home-landing{ max-width:40rem; margin:2.5rem auto; text-align:center; }
 .brand-wordmark{ display:inline-flex; align-items:center; gap:.6rem; font-size:2rem; font-weight:600;
   letter-spacing:-.02em; color:var(--text-primary); }
 .brand-wordmark i{ color:var(--brand); }
-.home-lede{ color:var(--text-muted); margin:0 auto 1.5rem; }
-.home-landing .cards{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; text-align:left; }
-.home-landing .card{ padding:1rem 1.25rem; }
-.home-landing .card p{ color:var(--text-muted); }
-@media (max-width:48rem){ .home-landing .cards{ grid-template-columns:1fr; } }
+/* The directory rows: one full-width bordered row per published store
+   (the whole row is the link), the name primary + the tagline muted. */
+.home-directory{ display:flex; flex-direction:column; gap:.5rem; text-align:left; margin-bottom:1rem; }
+.home-directory-row{ display:block; padding:.75rem 1.25rem;
+  border:var(--card-border-width) solid var(--border-c);
+  border-radius:var(--card-radius); background:var(--card-bg);
+  color:var(--text-primary); text-decoration:none; }
+.home-directory-row:hover{ background:var(--row-hover); }
+.home-directory-name{ font-weight:600; }
+.home-directory-tagline{ font-size:.875rem; color:var(--text-muted); margin-top:.125rem; }
+/* The no-DB / empty degrade: the directory section's empty-state line. */
+.home-directory-empty{ color:var(--text-muted); margin:0; }
+/* The compact office link under the directory (the retired launcher
+   card's copy, kept as a secondary entry). */
+.home-office-link{ display:inline-flex; align-items:center; gap:.4rem;
+  font-size:.875rem; font-weight:600; color:var(--text-muted);
+  text-decoration:none; padding:.35rem .75rem;
+  border:var(--card-border-width) solid var(--border-c);
+  border-radius:var(--field-radius); }
+.home-office-link:hover{ color:var(--text-primary); background:var(--row-hover); }
 
 /* The storefront home placeholder skin (ticket 09's content; the card
    skin stands). */

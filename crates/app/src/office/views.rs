@@ -177,6 +177,15 @@ pub fn settings_region(
                                value=(values.store_name.clone()) {}
                     }
                     div class="field" {
+                        label class="lbl" for="office-tagline" {
+                            (t(lang, "Tagline", "คำโปรย"))
+                        }
+                        input id="office-tagline" class="field"
+                               name="tagline" type="text"
+                               value=(values.tagline.clone())
+                               maxlength="160" {}
+                    }
+                    div class="field" {
                         label class="lbl" for="office-business-name" {
                             (t(lang, "Business name", "ชื่อธุรกิจ"))
                         }

@@ -5,13 +5,13 @@
 //!   the current store + the launcher cards into settings / themes /
 //!   products (the products screen lands in ticket 13; its href is
 //!   ready).
-//! - `c=settings`: the store settings form (`store_name`,
+//! - `c=settings`: the store settings form (`store_name`, `tagline`,
 //!   `business_name`, `currency`, `support_email`), prefilled from the
 //!   resolved store's `stores` row.
 //! - `c=settings` + `a=do_save`: the validated save (spec §3.2 —
-//!   non-empty, the currency shape, the email shape;
-//!   [`crate::office::settings`]) — the office writes `stores`
-//!   (spec §5).
+//!   non-empty, the currency shape, the email shape, the tagline's
+//!   160-character width; [`crate::office::settings`]) — the office
+//!   writes `stores` (spec §5).
 //! - `c=themes`: the theme picker — the six available store themes
 //!   (the five Standard keys + `default`) as CSS-variable
 //!   palette swatches, the store's current pick marked.
@@ -284,6 +284,7 @@ fn save_settings(mut ctx: OfficeEnv) -> AppResponse {
     let lang = ctx.lang();
     let values = settings::SettingsValues {
         store_name: ctx.param("store_name"),
+        tagline: ctx.param("tagline"),
         business_name: ctx.param("business_name"),
         currency: ctx.param("currency"),
         support_email: ctx.param("support_email"),
