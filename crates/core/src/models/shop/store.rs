@@ -295,6 +295,7 @@ mod tests {
              id bigint  not null  primary key auto_increment,\n    \
              plan_key varchar(32) not null default 'basic',\n    \
              store_name varchar(120) not null default '',\n    \
+             tagline varchar(160) not null default '',\n    \
              store_slug varchar(120) not null default '',\n    \
              business_name varchar(160) not null default '',\n    \
              support_email varchar(254) not null default '',\n    \
@@ -315,7 +316,7 @@ mod tests {
         let tbl = store_table();
         assert_eq!(tbl.proto_name(), "stores");
         let fs = tbl.fields();
-        assert_eq!(fs.len(), 13, "spec §5 keeps exactly 13 stores columns");
+        assert_eq!(fs.len(), 14, "spec §5 keeps exactly 14 stores columns");
         // The `owner_user_id` reference column is dropped (out of scope, →
         // `public.users` in the source).
         let names: Vec<String> = fs.iter().map(|f| f.name().to_string()).collect();
@@ -325,6 +326,7 @@ mod tests {
                 "id",
                 "plan_key",
                 "store_name",
+                "tagline",
                 "store_slug",
                 "business_name",
                 "support_email",
@@ -340,21 +342,29 @@ mod tests {
         assert!(
             fs[3].as_any().downcast_ref::<StringField>()
                 == Some(
+                    &StringField::new(TAGLINE, 160)
+                        .varchar(true)
+                        .default(Some("".into()))
+                )
+        );
+        assert!(
+            fs[4].as_any().downcast_ref::<StringField>()
+                == Some(
                     &StringField::new(STORE_SLUG, 120)
                         .varchar(true)
                         .index_mode(IndexMode::Uniq)
                 )
         );
         assert!(
-            fs[9].as_any().downcast_ref::<BooleanField>()
+            fs[10].as_any().downcast_ref::<BooleanField>()
                 == Some(&BooleanField::new(SETUP_COMPLETED, IndexMode::NotIndexed))
         );
         assert!(
-            fs[10].as_any().downcast_ref::<OptDateTimeField>()
+            fs[11].as_any().downcast_ref::<OptDateTimeField>()
                 == Some(&OptDateTimeField::new(PUBLISHED_AT))
         );
         assert!(
-            fs[11].as_any().downcast_ref::<DateTimeField>()
+            fs[12].as_any().downcast_ref::<DateTimeField>()
                 == Some(&DateTimeField::new(CREATED_AT))
         );
     }
@@ -363,6 +373,7 @@ mod tests {
     fn defaults_match_the_source_ddl() {
         let s = Store::default();
         assert_eq!(s.plan_key, "basic", "source default 'basic'");
+        assert_eq!(s.tagline, "", "tagline defaults to the empty string");
         assert_eq!(s.currency, "USD", "source default 'USD'");
         assert_eq!(s.status, "draft", "source default 'draft'");
         assert_eq!(
@@ -385,6 +396,7 @@ mod tests {
         s.set_field(ID, Value::Int(7));
         s.set_field(PLAN_KEY, Value::String("advanced".into()));
         s.set_field(STORE_NAME, Value::String("Demo Store".into()));
+        s.set_field(TAGLINE, Value::String("Demo tagline".into()));
         s.set_field(STORE_SLUG, Value::String("demo".into()));
         s.set_field(BUSINESS_NAME, Value::String("Demo Co".into()));
         s.set_field(SUPPORT_EMAIL, Value::String("support@example.com".into()));
@@ -398,6 +410,7 @@ mod tests {
         assert_eq!(s.get_field(ID), Value::Int(7));
         assert_eq!(s.get_field(PLAN_KEY), Value::String("advanced".into()));
         assert_eq!(s.get_field(STORE_NAME), Value::String("Demo Store".into()));
+        assert_eq!(s.get_field(TAGLINE), Value::String("Demo tagline".into()));
         assert_eq!(s.get_field(STORE_SLUG), Value::String("demo".into()));
         assert_eq!(s.get_field(BUSINESS_NAME), Value::String("Demo Co".into()));
         assert_eq!(

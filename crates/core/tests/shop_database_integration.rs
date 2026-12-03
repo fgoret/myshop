@@ -152,9 +152,9 @@ fn create_all_tables_then_drop_all_tables_round_trips() {
     assert_eq!(got.price, Some(Decimal::new(1999, 2))); // DECIMAL(15,2)
     assert_eq!(got.image.as_deref(), Some("storefront-media:42"));
     assert_eq!(got.created_at, Some(ts)); // the nullable datetime survived
-    // The nullable columns left `None` on create were written as SQL NULL
-    // (`OptStringField::extract`'s `col = null` arm) and must fetch back as
-    // `None`, not as empty strings or sentinels.
+                                          // The nullable columns left `None` on create were written as SQL NULL
+                                          // (`OptStringField::extract`'s `col = null` arm) and must fetch back as
+                                          // `None`, not as empty strings or sentinels.
     assert!(got.product_id.is_none());
     assert!(got.file.is_none());
 
@@ -168,11 +168,13 @@ fn create_all_tables_then_drop_all_tables_round_trips() {
     product_table()
         .create(&mut db, &mut bare)
         .expect("bare product create");
-    let got = Product::find(&mut db, bare.id, &HashSet::new())
-        .expect("bare product find");
+    let got = Product::find(&mut db, bare.id, &HashSet::new()).expect("bare product find");
     let got = got.expect("bare product row present");
     assert_eq!(got.description, "Bare");
-    assert!(got.product_id.is_none(), "SQL NULL product_id fetches as None");
+    assert!(
+        got.product_id.is_none(),
+        "SQL NULL product_id fetches as None"
+    );
     assert!(got.name.is_none());
     assert!(got.price.is_none());
     assert!(got.billing.is_none());
