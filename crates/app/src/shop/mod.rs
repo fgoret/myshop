@@ -34,7 +34,9 @@ pub(crate) mod checkout;
 // cells through the same `fmt_price` seam the storefront screens use.
 pub(crate) mod format;
 mod shop_controller;
-mod views;
+// `pub(crate)`: the landing directory (ticket 17) builds its row links
+// through the shared `views::home_href` seam.
+pub(crate) mod views;
 
 use shop_controller::ShopController;
 

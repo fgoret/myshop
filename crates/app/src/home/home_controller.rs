@@ -1,13 +1,19 @@
-//! The home module's controller — the landing placeholder
-//! (myshop-port ticket 05).
+//! The home module's controller — the landing (myshop-port ticket 05;
+//! ticket 17 reshapes it into the store directory).
 //!
 //! `c`/`a` dispatch via [`HomeController::dispatch`]:
 //!
 //! - `a=home` (and the absent/empty-`a` default): the landing page — the
-//!   MyShop wordmark + the links into the default store's storefront
-//!   (`?m=shop&c=home`) and the office (`?m=office&c=home`) (spec §3.2,
-//!   "Framework defaults"). A 200 full-page render; no session required
-//!   (no auth, spec §3.3).
+//!   MyShop wordmark + the bordered directory of the published stores
+//!   (each a whole-row link to that store's storefront home,
+//!   `?m=shop&c=home&s=<slug>`) + the compact link into the office
+//!   (`?m=office&c=home`) (spec §3.2 "Framework defaults" + §4.5
+//!   "Landing"). A 200 full-page render; no session required (no auth,
+//!   spec §3.3). The landing opens this request's DB
+//!   ([`crate::framework::store_context::open_db`] — the same seam the
+//!   office store switcher and the storefront use); when the DB is down
+//!   or no store is published the directory carries its muted
+//!   empty-state line — never a 500.
 //! - `a=switch_lang` (copied from spider7's home controller): the header
 //!   language switcher — `Set-Cookie`s the target language to
 //!   `mshop_lang`, then navigates back to the `Referer` (the landing when
@@ -24,19 +30,17 @@ use maud::html;
 
 use common::framework::language::Language;
 use common::framework::session::Session;
+use core::models::shop::store::Store;
 
 use crate::framework::i18n::t;
 use crate::framework::page::{render_page, PageShell, Pre};
 use crate::framework::request::AppRequest;
 use crate::framework::response::AppResponse;
+use crate::framework::store_context;
 
 /// The home action target — `switch_lang`'s bounce-back when no
 /// `Referer` is delivered.
 pub(crate) const HOME_HREF: &str = "?m=home&c=home&a=home";
-
-/// The storefront entry target — the default store's home (spec §3.1:
-/// absent `s=` → the default store).
-pub(crate) const STORE_HREF: &str = "?m=shop&c=home";
 
 /// The office entry target — the office landing (spec §3.2).
 pub(crate) const OFFICE_HREF: &str = "?m=office&c=home";
@@ -59,47 +63,46 @@ impl HomeController {
 }
 
 /// `a=home` (and the absent-`a` default): the landing page — the MyShop
-/// wordmark + the links into the default store's storefront and the
-/// office (spec §3.2). The launcher-card grid pattern (spec §4.5) carries
-/// the two entry links.
+/// wordmark + the bordered directory of the published stores + the
+/// compact link into the office (spec §4.5 "Landing"). The landing opens
+/// this request's DB (`store_context::open_db` — the office switcher's
+/// seam) and reads the published stores in seed (`id`) order; the DB
+/// down or no published store degrades the directory to its muted
+/// empty-state line (never a 500).
 fn landing(req: &AppRequest) -> AppResponse {
     let lang = req.lang;
+    let mut db = store_context::open_db(&req.site_name);
+    let stores: Vec<Store> = db
+        .as_mut()
+        .and_then(store_context::published_stores)
+        .unwrap_or_default();
     let content = html! {
         div class="home-landing" {
             div class="brand-wordmark" {
                 i class="fa-solid fa-bag-shopping" {};
                 (t(lang, "MyShop", "MyShop"))
             }
-            p class="home-lede" {
-                (t(lang, "The proof-of-concept storefront and office.",
-                    "ตัวอย่างหน้าร้านและระบบจัดการ (Proof of Concept)."))
-            }
-            div class="cards" {
-                div class="card" {
-                    div class="card-title" {
-                        i class="fa-solid fa-store" {};
-                        (t(lang, "Storefront", "หน้าร้าน"))
+            div class="home-directory-block" {
+                h2 class="group-title" {
+                    (t(lang, "Choose a shop", "เลือกร้าน"))
+                }
+                div class="home-directory" {
+                    @for store in &stores {
+                        (directory_row(store))
                     }
-                    p {
-                        (t(lang, "Browse the default store's products.",
-                            "ชมสินค้าของร้านค้าเริ่มต้น."))
-                    }
-                    a class="btn-primary" href=(maud::PreEscaped(STORE_HREF)) {
-                        (t(lang, "Open the store", "เข้าหน้าร้าน"))
+                    @if stores.is_empty() {
+                        p class="home-directory-empty" {
+                            (t(
+                                lang,
+                                "No shops available yet.",
+                                "ยังไม่มีร้านค้า",
+                            ))
+                        }
                     }
                 }
-                div class="card" {
-                    div class="card-title" {
-                        i class="fa-solid fa-sliders" {};
-                        (t(lang, "Office", "สำนักงาน"))
-                    }
-                    p {
-                        (t(lang, "Store settings, themes, and products.",
-                            "ตั้งค่าร้านค้า ธีม และจัดการสินค้า"))
-                    }
-                    a class="btn-primary" href=(maud::PreEscaped(OFFICE_HREF)) {
-                        (t(lang, "Open the office", "เข้าสำนักงาน"))
-                    }
+                a class="home-office-link" href=(maud::PreEscaped(OFFICE_HREF)) {
+                    i class="fa-solid fa-sliders" {};
+                    (t(lang, "Open the office", "เข้าสำนักงาน"))
                 }
             }
         }
@@ -110,6 +113,24 @@ fn landing(req: &AppRequest) -> AppResponse {
         req.session.as_ref(),
         content,
     ))
+}
+
+/// One landing directory row: the whole row is the link to that store's
+/// storefront home (the shared `home_href` seam —
+/// `?m=shop&c=home&s=<slug>`), carrying the store name + the muted
+/// tagline (absent on the empty-tagline row — the column is
+/// `not null default ''` and the office's tagline is optional). No
+/// nested controls, no JS (spec §4.5).
+fn directory_row(store: &Store) -> Pre {
+    html! {
+        a class="home-directory-row"
+           href=(maud::PreEscaped(crate::shop::views::home_href(Some(store)))) {
+            div class="home-directory-name" { (store.store_name.clone()) }
+            @if !store.tagline.is_empty() {
+                div class="home-directory-tagline" { (store.tagline.clone()) }
+            }
+        }
+    }
 }
 
 /// `a=switch_lang`: the header language switcher. `Set-Cookie`s the
