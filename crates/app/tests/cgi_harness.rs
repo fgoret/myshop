@@ -95,20 +95,31 @@ fn unknown_m_returns_404_html_with_the_stats_trailer() {
     );
 }
 
-/// Spec §3.2: the landing is the MyShop wordmark + the links into the
-/// default store's storefront and the office.
+/// Spec §3.2 + §4.5 (ticket 17): the landing is the MyShop wordmark +
+/// the bordered store directory + the compact link into the office. The
+/// no-DB degrade (the env points at an absent schema): the directory
+/// section still renders, carrying the muted empty-state line — the
+/// office link stands.
 #[test]
-fn the_landing_carries_the_wordmark_and_the_store_and_office_links() {
-    let out = spawn_cgi(None, &[]);
+fn the_landing_no_db_degrade_carries_the_wordmark_directory_empty_state_and_the_office_link() {
+    let out = spawn_cgi(None, NO_DB_ENV);
     let (_headers, body) = wire::split_out(out);
     assert!(body.contains("MyShop"), "the wordmark: {body}");
     assert!(
-        body.contains(r#"href="?m=shop&c=home""#),
-        "the link into the default store's storefront: {body}"
+        body.contains("Choose a shop"),
+        "the directory heading: {body}"
+    );
+    assert!(
+        body.contains("No shops available yet."),
+        "the no-DB degrade is the directory's empty-state line: {body}"
     );
     assert!(
         body.contains(r#"href="?m=office&c=home""#),
         "the link into the office: {body}"
+    );
+    assert!(
+        !body.contains("href=\"?m=shop&c=home"),
+        "no directory rows without the DB: {body}"
     );
     // The landing renders through the full-page template (the spec §4.5
     // shell — head assets, `.site-header`, the flash hook).
@@ -120,6 +131,98 @@ fn the_landing_carries_the_wordmark_and_the_store_and_office_links() {
     assert!(
         body.contains(r#"class="flash-message""#),
         "flash hook: {body}"
+    );
+}
+
+/// Ticket 17 spawn pin (live census, spec §8): the landing directory
+/// renders the five published stores in seed (`id`) order — each row a
+/// whole-row link to that store's storefront home, carrying the store
+/// name + the muted tagline; the "Storefront" launcher card is retired
+/// (the directory's default-store row subsumes it), the office link
+/// stands.
+#[test]
+fn the_landing_directory_pins_the_live_census_stores_in_id_order() {
+    let (test_db, db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    let out = spawn_cgi(Some("m=home&c=home&a=home"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("Choose a shop"),
+        "the directory heading: {body}"
+    );
+    let slugs: Vec<String> = {
+        let mut db = db;
+        Store::published(&mut db, &HashSet::new())
+            .expect("the census published stores read")
+            .into_iter()
+            .map(|s| s.store_slug)
+            .collect()
+    };
+    assert_eq!(
+        slugs,
+        ["altura", "sundial", "pepita", "hedgerow", "kinema"].to_vec(),
+        "the census seed order: {slugs:?}"
+    );
+    // Each row: the whole-row link to the store's storefront home + the
+    // store name + the census tagline.
+    let mut last_row = 0usize;
+    for slug in &slugs {
+        let href = format!(r#"<a class="home-directory-row" href="?m=shop&c=home&s={slug}""#);
+        let at = body
+            .find(&href)
+            .unwrap_or_else(|| panic!("row link for {slug} missing: {body}"));
+        assert!(
+            at > last_row,
+            "the rows run in seed order: {at} after {last_row}"
+        );
+        last_row = at;
+    }
+    for (name, tagline) in [
+        (
+            "Altura Home Goods",
+            "Everyday essentials for a well-kept home.",
+        ),
+        (
+            "Sundial Coffee Roasters",
+            "Small-batch roasts, ground and shipped fresh.",
+        ),
+        (
+            "Pepita Paper &amp; Print",
+            "Stationery, paper, and print for the curious.",
+        ),
+        (
+            "Hedgerow Garden Supply",
+            "Tools, soil, and plants for growing things.",
+        ),
+        (
+            "Kinema Cinema Kitsch",
+            "Retro film gear and pop-culture collectibles.",
+        ),
+    ] {
+        assert!(
+            body.contains(&format!("<div class=\"home-directory-name\">{name}</div>")),
+            "the row's store name: {body}"
+        );
+        assert!(
+            body.contains(&format!(
+                "<div class=\"home-directory-tagline\">{tagline}</div>"
+            )),
+            "the row's muted tagline: {body}"
+        );
+    }
+    // The retirements: no launcher-card grid, no "Open the store" button
+    // (the directory's default-store row subsumes the Storefront card).
+    assert!(
+        !body.contains("home-lede") && !body.contains("class=\"cards\""),
+        "the launcher-card grid is retired: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=office&c=home""#),
+        "the office link stands: {body}"
     );
 }
 
@@ -2214,7 +2317,8 @@ fn the_office_live_shell_pins_the_store_switcher_and_the_home_launcher() {
 /// failures flash the joined field errors (classic: the 302 + the follow
 /// page's hook flash; htmx: the `#settings-region` fragment with the
 /// in-region error box + the POSTed values re-prefilled), and write no
-/// row; a valid save writes all four fields.
+/// row; a valid save writes all five fields — the tagline (ticket 17)
+/// cross-surface, visible on the landing directory's next render.
 #[test]
 fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     let (test_db, mut db) = match census_db() {
@@ -2239,13 +2343,29 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     );
     assert!(
         body.contains(r#"name="store_name" type="text" value="Pepita Paper &amp; Print""#)
+            && body.contains(
+                r#"name="tagline" type="text" value="Stationery, paper, and print for the curious." maxlength="160""#
+            )
             && body.contains(r#"name="business_name" type="text" value="Pepita Print Co.""#)
             && body.contains(
                 r#"name="currency" type="text" value="USD" placeholder="THB" maxlength="3""#
             )
             && body
                 .contains(r#"name="support_email" type="email" value="hello@pepita.example.com""#),
-        "the four inputs prefill from the stores row: {body}"
+        "the five inputs prefill from the stores row (the tagline field
+         sits right below the store name): {body}"
+    );
+    // The tagline field's position: directly after the store-name field.
+    let name_at = body
+        .find(r#"name="store_name""#)
+        .expect("the store-name input");
+    let tagline_at = body.find(r#"name="tagline""#).expect("the tagline input");
+    let business_at = body
+        .find(r#"name="business_name""#)
+        .expect("the business-name input");
+    assert!(
+        name_at < tagline_at && tagline_at < business_at,
+        "the tagline field follows the store-name field"
     );
 
     // The classic validation failure: empty store_name + lowercase currency
@@ -2261,7 +2381,7 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
         .expect("the pre-state row");
     let out = spawn_cgi_post(
         "m=office&c=settings&a=do_save&s=pepita",
-        "store_name=&business_name=X&currency=thb&support_email=not-an-email",
+        "store_name=&business_name=X&currency=thb&support_email=not-an-email&tagline=",
         &[
             ("MYSHOP_DB_NAME", db_env),
             ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
@@ -2306,7 +2426,7 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     // navigation header, the session write-back.
     let out = spawn_cgi_post(
         "m=office&c=settings&a=do_save&s=pepita",
-        "store_name=&business_name=X&currency=thb&support_email=not-an-email",
+        "store_name=&business_name=X&currency=thb&support_email=not-an-email&tagline=",
         &[
             ("MYSHOP_DB_NAME", db_env),
             ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
@@ -2334,17 +2454,18 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     );
     assert!(
         body.contains(r#"name="currency" type="text" value="thb" placeholder="THB" maxlength="3""#)
-            && body.contains(r#"name="support_email" type="email" value="not-an-email""#),
+            && body.contains(r#"name="support_email" type="email" value="not-an-email""#)
+            && body.contains(r#"name="tagline" type="text" value="" maxlength="160""#),
         "the POSTed values re-prefill in the swapped fragment: {body}"
     );
 
-    // The valid save: all four fields write to the row; the classic wire
+    // The valid save: all five fields write to the row; the classic wire
     // is the 302 + the "Settings saved." flash, the htmx wire is the
     // empty-body HX-Redirect navigation (ADR-0008). The store's values are
     // restored afterwards (the census stays the read pre-state).
     let out = spawn_cgi_post(
         "m=office&c=settings&a=do_save&s=pepita",
-        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example",
+        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example&tagline=Fresh%20papercraft%20and%20print",
         &[
             ("MYSHOP_DB_NAME", db_env),
             ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
@@ -2353,13 +2474,23 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     );
     let (headers, _body) = wire::split_out(out);
     assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
-    let saved = db
+    let saved_name = db
         .single(&format!(
             "select store_name from stores where id = {pepita_id}"
         ))
         .unwrap()
         .expect("the saved name reads back");
-    assert_eq!(saved, "Pepita Renamed", "do_save wrote the row");
+    assert_eq!(saved_name, "Pepita Renamed", "do_save wrote the row");
+    let saved_tagline = db
+        .single(&format!(
+            "select tagline from stores where id = {pepita_id}"
+        ))
+        .unwrap()
+        .expect("the saved tagline reads back");
+    assert_eq!(
+        saved_tagline, "Fresh papercraft and print",
+        "do_save wrote the tagline"
+    );
     let file = session_file(&sessions, &id);
     assert!(
         file.contains("Settings saved."),
@@ -2368,7 +2499,7 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
 
     let out = spawn_cgi_post(
         "m=office&c=settings&a=do_save&s=pepita",
-        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example",
+        "store_name=Pepita%20Renamed&business_name=Pepita%20Co&currency=EUR&support_email=hello%40pepita.example&tagline=Fresh%20papercraft%20and%20print",
         &[
             ("MYSHOP_DB_NAME", db_env),
             ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
@@ -2402,13 +2533,24 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
         "the storefront banner follows the do_save: {body}"
     );
 
-    // Restore the four banner fields to the census values through the ORM
-    // (the pin's write stays out of the read pre-state; the restore
+    // Cross-surface visibility (ticket 17): the landing directory's next
+    // render for pepita carries the saved tagline (office writes show on
+    // the landing with its next page load).
+    let out = spawn_cgi(Some("m=home&c=home&a=home"), &[("MYSHOP_DB_NAME", db_env)]);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("<div class=\"home-directory-tagline\">Fresh papercraft and print</div>"),
+        "the landing directory follows the do_save: {body}"
+    );
+
+    // Restore the five settings fields to the census values through the
+    // ORM (the pin's write stays out of the read pre-state; the restore
     // refreshes `updated_at`, which no wire pin reads).
     let mut restored = Store::find_by_slug(&mut db, "pepita", &HashSet::new())
         .expect("the pepita row reads back")
         .expect("pepita stands");
     restored.store_name = "Pepita Paper & Print".into();
+    restored.tagline = "Stationery, paper, and print for the curious.".into();
     restored.business_name = "Pepita Print Co.".into();
     restored.currency = "USD".into();
     restored.support_email = "hello@pepita.example.com".into();
