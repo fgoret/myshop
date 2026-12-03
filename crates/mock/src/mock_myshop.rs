@@ -64,17 +64,19 @@ use crate::image;
 pub struct MockMyshop;
 
 /// A demo store's census content: its identity (slug = theme key, name,
-/// business name, currency), its tagline (the product descriptions'
-/// flavor), its price progression (`price_base_minor + j *
-/// price_step_minor` minor for product `j` — always a clean two-decimal
-/// major value: the [`price`] conversion is exact ×100, no rounding),
-/// and its 24 product names.
+/// business name, currency), its landing-directory `tagline` (seeded into
+/// the `stores.tagline` column, ticket 16), its product descriptions'
+/// `description_flavor` copy, its price progression
+/// (`price_base_minor + j * price_step_minor` minor for product `j` —
+/// always a clean two-decimal major value: the [`price`] conversion is
+/// exact ×100, no rounding), and its 24 product names.
 struct StoreSpec {
     slug: &'static str,
     name: &'static str,
     business: &'static str,
     currency: &'static str,
     tagline: &'static str,
+    description_flavor: &'static str,
     price_base_minor: i32,
     price_step_minor: i32,
     products: &'static [&'static str; 24],
@@ -89,7 +91,8 @@ const STORE_SPECS: &[StoreSpec] = &[
         name: "Altura Home Goods",
         business: "Altura Goods Co.",
         currency: "THB",
-        tagline: "Hand-finished home goods for bright, quiet rooms.",
+        tagline: "Everyday essentials for a well-kept home.",
+        description_flavor: "Hand-finished home goods for bright, quiet rooms.",
         price_base_minor: 15_000,
         price_step_minor: 1_200,
         products: &[
@@ -124,7 +127,8 @@ const STORE_SPECS: &[StoreSpec] = &[
         name: "Sundial Coffee Roasters",
         business: "Sundial Roasting Co.",
         currency: "THB",
-        tagline: "Small-batch roasts, shipped fresh every week.",
+        tagline: "Small-batch roasts, ground and shipped fresh.",
+        description_flavor: "Small-batch roasts, shipped fresh every week.",
         price_base_minor: 15_000,
         price_step_minor: 1_200,
         products: &[
@@ -159,7 +163,8 @@ const STORE_SPECS: &[StoreSpec] = &[
         name: "Pepita Paper & Print",
         business: "Pepita Print Co.",
         currency: "USD",
-        tagline: "Paper goods for letters, ledgers, and everything in between.",
+        tagline: "Stationery, paper, and print for the curious.",
+        description_flavor: "Paper goods for letters, ledgers, and everything in between.",
         price_base_minor: 899,
         price_step_minor: 337,
         products: &[
@@ -194,7 +199,8 @@ const STORE_SPECS: &[StoreSpec] = &[
         name: "Hedgerow Garden Supply",
         business: "Hedgerow & Field Ltd.",
         currency: "USD",
-        tagline: "Honest tools and seeds for the backyard plot.",
+        tagline: "Tools, soil, and plants for growing things.",
+        description_flavor: "Honest tools and seeds for the backyard plot.",
         price_base_minor: 899,
         price_step_minor: 337,
         products: &[
@@ -229,7 +235,8 @@ const STORE_SPECS: &[StoreSpec] = &[
         name: "Kinema Cinema Kitsch",
         business: "Kinema Media Co.",
         currency: "THB",
-        tagline: "Screen-age keepsakes for the home cinema wall.",
+        tagline: "Retro film gear and pop-culture collectibles.",
+        description_flavor: "Screen-age keepsakes for the home cinema wall.",
         price_base_minor: 15_000,
         price_step_minor: 1_200,
         products: &[
@@ -378,6 +385,7 @@ impl MockMyshop {
         for spec in STORE_SPECS {
             let mut s = Store {
                 store_name: spec.name.into(),
+                tagline: spec.tagline.into(),
                 store_slug: spec.slug.into(),
                 business_name: spec.business.into(),
                 support_email: format!("hello@{}.example.com", spec.slug),
@@ -454,7 +462,7 @@ impl MockMyshop {
                 let price_minor = spec.price_base_minor + j * spec.price_step_minor;
                 let description = format!(
                     "{name}. {} {}",
-                    spec.tagline,
+                    spec.description_flavor,
                     DESCRIPTION_TAILS[(j as usize) % 4]
                 );
                 let mut p = Product {

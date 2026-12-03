@@ -7,7 +7,11 @@
 //! `store_name`, `store_slug` (UNIQUE), `business_name`, `support_email`,
 //! `currency`, `status`, `subscription_status`, `setup_completed`,
 //! `published_at`, `created_at`, `updated_at`. Dropped (out-of-scope
-//! reference, spec §5): `owner_user_id` (→ `public.users`).
+//! reference, spec §5): `owner_user_id` (→ `public.users`). `tagline` is
+//! not a source column: it is a port-added display column for the landing
+//! store directory (myshop-port ticket 16), `varchar(160) not null
+//! default ''`, placed right after `store_name` to group the store's
+//! display fields.
 //!
 //! Retyping notes against the source DDL:
 //! - `id numeric(20,0)` + the `external_stores__id__seq` sequence →
@@ -20,6 +24,8 @@
 //! - `timestamp … DEFAULT NULL` → `OptDateTimeField`; the NOT NULL
 //!   `created_at` / `updated_at` → `DateTimeField` (the spec §5
 //!   `timestamp → DATETIME` rule).
+//! - `tagline` (port-added, ticket 16) has no source counterpart: a
+//!   `varchar(160)` display column, `not null default ''`.
 //!
 //! Write path (spec §5): the office writes `stores`; everything is read at
 //! both surfaces.
@@ -47,6 +53,7 @@ pub const PROTO_NAME: &str = "stores";
 pub const ID: &str = "id";
 pub const PLAN_KEY: &str = "plan_key";
 pub const STORE_NAME: &str = "store_name";
+pub const TAGLINE: &str = "tagline";
 pub const STORE_SLUG: &str = "store_slug";
 pub const BUSINESS_NAME: &str = "business_name";
 pub const SUPPORT_EMAIL: &str = "support_email";
@@ -67,6 +74,11 @@ pub struct Store {
     pub plan_key: String,
     /// The store display name. Mirrors column `store_name`.
     pub store_name: String,
+    /// The store's landing-directory tagline (a short description). A
+    /// port-added display column for the landing store directory (ticket
+    /// 16); the source `external_stores` has no such column. Lands in
+    /// `stores.tagline`.
+    pub tagline: String,
     /// The unique URL slug — the `s=` param address of the store. Mirrors
     /// column `store_slug` (UNIQUE).
     pub store_slug: String,
@@ -103,6 +115,7 @@ impl Default for Store {
             // The source DDL default: `plan_key … DEFAULT 'basic'`.
             plan_key: "basic".into(),
             store_name: String::new(),
+            tagline: String::new(),
             store_slug: String::new(),
             business_name: String::new(),
             support_email: String::new(),
@@ -138,6 +151,11 @@ pub fn store_table() -> RegularTable<Store> {
                     .default(Some("basic".into())),
             ),
             Rc::new(StringField::new(STORE_NAME, 120).varchar(true)),
+            Rc::new(
+                StringField::new(TAGLINE, 160)
+                    .varchar(true)
+                    .default(Some("".into())),
+            ),
             Rc::new(
                 StringField::new(STORE_SLUG, 120)
                     .varchar(true)
@@ -220,6 +238,7 @@ impl Model for Store {
             ID => Value::Int(self.id),
             PLAN_KEY => Value::String(self.plan_key.clone()),
             STORE_NAME => Value::String(self.store_name.clone()),
+            TAGLINE => Value::String(self.tagline.clone()),
             STORE_SLUG => Value::String(self.store_slug.clone()),
             BUSINESS_NAME => Value::String(self.business_name.clone()),
             SUPPORT_EMAIL => Value::String(self.support_email.clone()),
@@ -239,6 +258,7 @@ impl Model for Store {
             (ID, Value::Int(i)) => self.id = i,
             (PLAN_KEY, Value::String(s)) => self.plan_key = s,
             (STORE_NAME, Value::String(s)) => self.store_name = s,
+            (TAGLINE, Value::String(s)) => self.tagline = s,
             (STORE_SLUG, Value::String(s)) => self.store_slug = s,
             (BUSINESS_NAME, Value::String(s)) => self.business_name = s,
             (SUPPORT_EMAIL, Value::String(s)) => self.support_email = s,
