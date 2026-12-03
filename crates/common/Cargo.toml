@@ -17,3 +17,9 @@ base64 = { workspace = true }
 md5 = { workspace = true }
 mysql = { workspace = true }
 image = { workspace = true }
+
+[dev-dependencies]
+# Tests build `mysql::Row`s; the `mysql` driver re-exports `Row`/`Column` but
+# not the `new_row` constructor, so pull the same-version `mysql_common`
+# 0.37 that `mysql = "28"` resolves against.
+mysql_common = "0.37"

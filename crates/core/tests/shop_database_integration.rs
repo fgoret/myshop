@@ -4,8 +4,9 @@
 //! `create_all_tables` / `drop_all_tables` round-trip (create all eight
 //! spec §5 tables, verify the set, drop them all, verify empty), plus a
 //! light save/find smoke through the ORM on real rows (the `products.price`
-//! `DECIMAL(15,2)` major-unit value, the image reference, and the
-//! NOT-NULL-default datetimes must survive a live round-trip).
+//! `DECIMAL(15,2)` major-unit value, the image reference, the
+//! NOT-NULL-default datetimes, and the SQL NULL columns — they must fetch
+//! back as `None` on the `Option` fields — must survive a live round-trip).
 //!
 //! Self-managed on a dedicated test schema: `test-myshop` is ticket 04's
 //! empty local schema (the registry's site db `myshop` is the production
@@ -151,6 +152,34 @@ fn create_all_tables_then_drop_all_tables_round_trips() {
     assert_eq!(got.price, Some(Decimal::new(1999, 2))); // DECIMAL(15,2)
     assert_eq!(got.image.as_deref(), Some("storefront-media:42"));
     assert_eq!(got.created_at, Some(ts)); // the nullable datetime survived
+    // The nullable columns left `None` on create were written as SQL NULL
+    // (`OptStringField::extract`'s `col = null` arm) and must fetch back as
+    // `None`, not as empty strings or sentinels.
+    assert!(got.product_id.is_none());
+    assert!(got.file.is_none());
+
+    // A minimal `products` row: only `description` set, every nullable
+    // column SQL NULL in the database — the live end-to-end check that all
+    // the `Opt*` fields land as `None` on the fetched record.
+    let mut bare = Product {
+        description: "Bare".into(),
+        ..Product::default()
+    };
+    product_table()
+        .create(&mut db, &mut bare)
+        .expect("bare product create");
+    let got = Product::find(&mut db, bare.id, &HashSet::new())
+        .expect("bare product find");
+    let got = got.expect("bare product row present");
+    assert_eq!(got.description, "Bare");
+    assert!(got.product_id.is_none(), "SQL NULL product_id fetches as None");
+    assert!(got.name.is_none());
+    assert!(got.price.is_none());
+    assert!(got.billing.is_none());
+    assert!(got.image.is_none());
+    assert!(got.file.is_none());
+    assert!(got.created_at.is_none());
+    assert!(got.updated_at.is_none());
 
     // An `orders` row, looked back up by its customer-facing number.
     let mut o = Order {

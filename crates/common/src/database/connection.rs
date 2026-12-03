@@ -794,6 +794,38 @@ mod tests {
     }
 
     #[test]
+    fn row_to_cells_maps_null_cells_to_none() {
+        // `NULL` cells must buffer as `None`, not `Some("")`: this is the
+        // JDBC-faithful `Option(rs.getString(i))` semantics that makes
+        // `Database::single` / `NamedRow::opt_string` yield `None` for a
+        // NULL scalar.
+        let columns: [mysql::Column; 4] = [
+            mysql::Column::new(mysql::consts::ColumnType::MYSQL_TYPE_LONG),
+            mysql::Column::new(mysql::consts::ColumnType::MYSQL_TYPE_NULL),
+            mysql::Column::new(mysql::consts::ColumnType::MYSQL_TYPE_VAR_STRING),
+            mysql::Column::new(mysql::consts::ColumnType::MYSQL_TYPE_DATE),
+        ];
+        let row = mysql_common::row::new_row(
+            vec![
+                mysql::Value::Int(42),
+                mysql::Value::NULL,
+                mysql::Value::Bytes(b"abc".to_vec()),
+                mysql::Value::Date(2018, 4, 10, 0, 0, 0, 0),
+            ],
+            columns.into(),
+        );
+        assert_eq!(
+            row_to_cells(&row),
+            vec![
+                Some("42".into()),
+                None,
+                Some("abc".into()),
+                Some("2018-04-10".into())
+            ]
+        );
+    }
+
+    #[test]
     fn value_to_str_splits_date_from_datetime() {
         // A MySQL `DATE` column arrives with all-zero time components and must
         // textualise as `YYYY-MM-DD` so `date_utils::try_parse` round-trips it

@@ -298,6 +298,63 @@ mod tests {
     }
 
     #[test]
+    fn populate_null_cells_leaves_the_option_columns_none() {
+        use common::database::row::NamedRow;
+
+        // A `products` row whose nullable columns are SQL NULL: the `Opt*`
+        // fields must land as `None` on the model (not empty strings or
+        // sentinels) — this is the `RegularTable::populate` pass-through
+        // that `Product::find` runs for every row it reads.
+        let row = NamedRow::new(&[
+            (ID.into(), Some("1".into())),
+            (PRODUCT_ID.into(), None),
+            (NAME.into(), None),
+            (DESCRIPTION.into(), Some("Lamp".into())),
+            (PRICE.into(), None),
+            (BILLING.into(), None),
+            (IMAGE.into(), None),
+            (FILE.into(), None),
+            (CREATED_AT.into(), Some("2018-04-10 12:34:56".into())),
+            (UPDATED_AT.into(), None),
+        ]);
+        let mut p = Product::default();
+        product_table().populate(&row, &mut p).unwrap();
+        assert_eq!(p.id, 1);
+        assert!(p.product_id.is_none());
+        assert!(p.name.is_none());
+        assert_eq!(p.description, "Lamp");
+        assert!(p.price.is_none());
+        assert!(p.billing.is_none());
+        assert!(p.image.is_none());
+        assert!(p.file.is_none());
+        assert!(p.created_at.is_some());
+        assert!(p.updated_at.is_none());
+
+        // The non-NULL arms land real values.
+        let row = NamedRow::new(&[
+            (ID.into(), Some("2".into())),
+            (PRODUCT_ID.into(), Some("ext-9".into())),
+            (NAME.into(), Some("Widget".into())),
+            (DESCRIPTION.into(), Some("A widget".into())),
+            (PRICE.into(), Some("19.99".into())),
+            (BILLING.into(), Some("one-time".into())),
+            (IMAGE.into(), Some("storefront-media:42".into())),
+            (FILE.into(), None),
+            (CREATED_AT.into(), Some("2018-04-10 12:34:56".into())),
+            (UPDATED_AT.into(), Some("2018-04-10 12:34:56".into())),
+        ]);
+        let mut p = Product::default();
+        product_table().populate(&row, &mut p).unwrap();
+        assert_eq!(p.product_id, Some("ext-9".into()));
+        assert_eq!(p.name, Some("Widget".into()));
+        assert_eq!(p.price, Some(Decimal::new(1999, 2)));
+        assert_eq!(p.billing, Some("one-time".into()));
+        assert_eq!(p.image, Some(image_reference(42)));
+        assert!(p.file.is_none());
+        assert!(p.updated_at.is_some());
+    }
+
+    #[test]
     fn get_set_field_round_trips_every_column() {
         let mut p = Product::default();
         let ts = NaiveDate::from_ymd_opt(2026, 5, 1)
