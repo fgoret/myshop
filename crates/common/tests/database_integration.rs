@@ -65,10 +65,6 @@ impl Model for Widget {
             _ => panic!("unexpected value for field {name}"),
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        Some(self.get_field(name))
-    }
 }
 
 impl DBModel for Widget {}

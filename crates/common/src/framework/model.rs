@@ -99,15 +99,6 @@ pub trait Model {
     /// Set a field value, replacing any existing one. Mirrors `setField`.
     fn set_field(&mut self, name: &str, value: Value);
 
-    /// Optional field lookup. Mirrors `optField`: `Some(value)` or `None`
-    /// when absent.
-    ///
-    /// Note: the Scala source provides a default implementation
-    /// (`Try(getField(name)).toOption`). Rust makes this a required method
-    /// because catching a panic from `get_field` would be heavyweight; each
-    /// implementor provides the correct lookup directly.
-    fn opt_field(&self, name: &str) -> Option<Value>;
-
     /// The runtime type name. Mirrors `className` (`getClass.getName` with
     /// `$` stripped); Rust returns the fully-qualified module path.
     fn class_name(&self) -> String {
@@ -132,7 +123,7 @@ impl<T: Model + Clone + 'static> ClonableModel for T {
 }
 
 /// The empty model. Mirrors `Model.Empty`: `get_field` returns `""`,
-/// `set_field` is a no-op, `opt_field` returns `None`.
+/// `set_field` is a no-op.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelEmpty;
 
@@ -141,7 +132,13 @@ impl Model for ModelEmpty {
         Value::String(String::new())
     }
     fn set_field(&mut self, _name: &str, _value: Value) {}
-    fn opt_field(&self, _name: &str) -> Option<Value> {
+}
+
+impl ModelEmpty {
+    /// Presence check: the empty model has no fields, so every lookup is
+    /// `None` (the panic-safe form of `get_field`, which returns `""` for
+    /// any name and never signals absence).
+    pub fn opt_field(&self, _name: &str) -> Option<Value> {
         None
     }
 }
@@ -161,7 +158,8 @@ mod tests {
     fn clonable_model_blanket_impl_deep_clones() {
         let boxed: Box<dyn ClonableModel> = Box::new(ModelEmpty);
         let copy = boxed.clone_box();
-        assert!(copy.opt_field("x").is_none());
+        assert_eq!(copy.get_field("x"), Value::String(String::new()));
+        assert!(copy.class_name().contains("ModelEmpty"));
     }
 
     #[test]

@@ -346,9 +346,6 @@ mod tests {
                 _ => {}
             }
         }
-        fn opt_field(&self, n: &str) -> Option<Value> {
-            Some(self.get_field(n))
-        }
     }
     impl DBModel for Item {}
 

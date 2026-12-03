@@ -115,6 +115,13 @@ impl OpenModel {
             self.set_field(&k, Value::String(v));
         }
     }
+
+    /// Presence-checked field lookup: `Some(value)` when the key is set on
+    /// this instance, `None` when absent — the panic-safe form of
+    /// `get_field` (whose keys vary per instance).
+    pub fn opt_field(&self, name: &str) -> Option<Value> {
+        self.attributes.get(name).map(|v| Value::String(v.clone()))
+    }
 }
 
 impl Model for OpenModel {
@@ -140,10 +147,6 @@ impl Model for OpenModel {
         // `value.toString` — reproduced faithfully rather than "fixed".
         // `separator` is retained for API compatibility with the source.
         self.attributes.insert(name.to_string(), value.to_string());
-    }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        self.attributes.get(name).map(|v| Value::String(v.clone()))
     }
 }
 

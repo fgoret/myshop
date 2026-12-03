@@ -280,26 +280,6 @@ impl Model for Order {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            STORE_ID => Some(Value::Int(self.store_id)),
-            ORDER_NUMBER => Some(Value::String(self.order_number.clone())),
-            STATUS => Some(Value::String(self.status.clone())),
-            PAYMENT_STATUS => Some(Value::String(self.payment_status.clone())),
-            DELIVERY_STATUS => Some(Value::String(self.delivery_status.clone())),
-            CURRENCY => Some(Value::String(self.currency.clone())),
-            SUBTOTAL_MINOR => Some(Value::Int(self.subtotal_minor)),
-            TOTAL_MINOR => Some(Value::Int(self.total_minor)),
-            CUSTOMER_EMAIL => Some(Value::String(self.customer_email.clone())),
-            CUSTOMER_NAME => Some(Value::String(self.customer_name.clone())),
-            PAID_AT => Some(Value::OptDateTime(self.paid_at)),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for Order {}

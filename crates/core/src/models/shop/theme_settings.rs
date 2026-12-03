@@ -180,20 +180,6 @@ impl Model for ThemeSettings {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            STORE_ID => Some(Value::Int(self.store_id)),
-            THEME_KEY => Some(Value::String(self.theme_key.clone())),
-            DESIGN_STATUS => Some(Value::String(self.design_status.clone())),
-            SETTINGS_JSON => Some(Value::String(self.settings_json.clone())),
-            SECTIONS_JSON => Some(Value::String(self.sections_json.clone())),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            UPDATED_AT => Some(Value::DateTime(self.updated_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for ThemeSettings {}

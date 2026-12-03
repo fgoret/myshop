@@ -184,22 +184,6 @@ impl Model for OrderItem {
             _ => {}
         }
     }
-
-    fn opt_field(&self, name: &str) -> Option<Value> {
-        match name {
-            ID => Some(Value::Int(self.id)),
-            ORDER_ID => Some(Value::Int(self.order_id)),
-            PRODUCT_ID => Some(Value::Int(self.product_id)),
-            PRODUCT_NAME => Some(Value::String(self.product_name.clone())),
-            BILLING_TYPE => Some(Value::String(self.billing_type.clone())),
-            QUANTITY => Some(Value::Int(self.quantity)),
-            UNIT_PRICE_MINOR => Some(Value::Int(self.unit_price_minor)),
-            LINE_TOTAL_MINOR => Some(Value::Int(self.line_total_minor)),
-            DELIVERY_FILE_KEY => Some(Value::String(self.delivery_file_key.clone())),
-            CREATED_AT => Some(Value::DateTime(self.created_at)),
-            _ => None,
-        }
-    }
 }
 
 impl DBModel for OrderItem {}

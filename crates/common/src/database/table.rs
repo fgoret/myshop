@@ -26,6 +26,8 @@ use crate::database::db_model::DBModel;
 use crate::database::field::DBField;
 use crate::database::find_result::FindResult;
 use crate::database::row::NamedRow;
+use crate::framework::model::Value;
+use crate::framework::prototype::Prototype;
 use crate::misc::exception::DbException;
 
 /// The database-registry view of a table: enough to drop/recreate it and to
@@ -123,6 +125,19 @@ impl<P: DBModel + 'static> RegularTable<P> {
             f.populate(rs, rec)?;
         }
         Ok(())
+    }
+
+    /// Presence-checked field lookup: `Some(rec.get_field(name))` when this
+    /// table carries a field named `name` (case-insensitive, the
+    /// `Prototype::search_field` semantics), `None` when it does not — the
+    /// table's field list decides presence, so a record type need not
+    /// restate its own column names.
+    pub fn opt_value(&self, rec: &P, name: &str) -> Option<Value> {
+        if self.search_field(name).is_some() {
+            Some(rec.get_field(name))
+        } else {
+            None
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1156,9 +1171,6 @@ mod tests {
         }
         fn set_field(&mut self, name: &str, value: Value) {
             self.data.insert(name.to_string(), value);
-        }
-        fn opt_field(&self, name: &str) -> Option<Value> {
-            self.data.get(name).cloned()
         }
     }
     impl DBModel for M {}

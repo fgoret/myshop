@@ -43,7 +43,11 @@ impl Model for DbModelEmpty {
         Value::String(String::new())
     }
     fn set_field(&mut self, _name: &str, _value: Value) {}
-    fn opt_field(&self, _name: &str) -> Option<Value> {
+}
+
+impl DbModelEmpty {
+    /// Presence check: no field is ever present, so every lookup is `None`.
+    pub fn opt_field(&self, _name: &str) -> Option<Value> {
         None
     }
 }
