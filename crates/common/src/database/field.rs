@@ -2833,13 +2833,11 @@ mod tests {
 
         // A NULL cell populates `OptString(None)`, a value populates `Some`.
         let mut m = M(Default::default());
-        f.populate(&NamedRow::new(&[("x".into(), None)]), &mut m).unwrap();
+        f.populate(&NamedRow::new(&[("x".into(), None)]), &mut m)
+            .unwrap();
         assert!(m.0.is_none());
-        f.populate(
-            &NamedRow::new(&[("x".into(), Some("abc".into()))]),
-            &mut m,
-        )
-        .unwrap();
+        f.populate(&NamedRow::new(&[("x".into(), Some("abc".into()))]), &mut m)
+            .unwrap();
         assert_eq!(m.0, Some("abc".into()));
 
         // JSON null <-> None, JSON string <-> Some.

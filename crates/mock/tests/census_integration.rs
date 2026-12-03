@@ -85,8 +85,8 @@ fn snapshot(db: &mut Database) -> Vec<(&'static str, Vec<Vec<String>>)> {
     let specs: [(&'static str, &'static str); 8] = [
         (
             "stores",
-            "id, store_name, store_slug, business_name, support_email, currency, status, \
-             subscription_status, setup_completed, published_at",
+            "id, store_name, tagline, store_slug, business_name, support_email, \
+             currency, status, subscription_status, setup_completed, published_at",
         ),
         ("theme_settings", "id, store_id, theme_key, design_status"),
         (
@@ -183,6 +183,35 @@ fn generate_seeds_the_spec_6_census() {
         mismatches(&mut db, "select id from stores where status <> 'published'"),
         0,
         "every census store is published"
+    );
+    // The landing-directory taglines are seeded into `stores.tagline`
+    // (ticket 16): non-empty, within the `varchar(160)` column, and pinned
+    // per store in seed order.
+    assert_eq!(
+        mismatches(
+            &mut db,
+            "select id from stores \
+             where tagline = '' or char_length(tagline) > 160"
+        ),
+        0,
+        "every census store's tagline is non-empty and fits the column"
+    );
+    let taglines: Vec<String> = db
+        .query("select tagline from stores order by id", 0)
+        .expect("taglines")
+        .iter()
+        .map(|r| r.get_string(1, ""))
+        .collect();
+    assert_eq!(
+        taglines,
+        vec![
+            "Everyday essentials for a well-kept home.",
+            "Small-batch roasts, ground and shipped fresh.",
+            "Stationery, paper, and print for the curious.",
+            "Tools, soil, and plants for growing things.",
+            "Retro film gear and pop-culture collectibles.",
+        ],
+        "the census taglines, seed order"
     );
     let currencies: Vec<String> = db
         .query("select distinct currency from stores", 0)

@@ -648,8 +648,25 @@ mod tests {
         // its store's 24 products.
         assert_eq!(STORE_SPECS.len(), 5, "spec §6: five demo stores");
         let theme_keys = ["altura", "sundial", "pepita", "hedgerow", "kinema"];
+        // The landing-directory taglines seeded into `stores.tagline`
+        // (ticket 16) — pinned per store so a value drift is caught.
+        let taglines = [
+            "Everyday essentials for a well-kept home.",
+            "Small-batch roasts, ground and shipped fresh.",
+            "Stationery, paper, and print for the curious.",
+            "Tools, soil, and plants for growing things.",
+            "Retro film gear and pop-culture collectibles.",
+        ];
         for (i, spec) in STORE_SPECS.iter().enumerate() {
             assert_eq!(spec.slug, theme_keys[i], "slug = the theme key");
+            assert_eq!(
+                spec.tagline, taglines[i],
+                "the store's landing-directory tagline (stores.tagline)"
+            );
+            assert!(
+                !spec.tagline.is_empty() && spec.tagline.chars().count() <= 160,
+                "the tagline is non-empty and fits the varchar(160) column"
+            );
             assert_eq!(spec.products.len(), 24, "24 products per store");
             assert!(!spec.products.is_empty());
             let names: std::collections::HashSet<&str> = spec.products.iter().copied().collect();
