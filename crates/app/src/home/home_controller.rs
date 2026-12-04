@@ -192,6 +192,7 @@ fn html_page(lang: Language, title: &str, session: Option<&Session>, fragment: P
         &PageShell::Landing,
         crate::framework::store_context::DEFAULT_THEME,
         None,
+        None,
         fragment,
     )
     .into_string()

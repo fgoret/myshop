@@ -89,6 +89,22 @@ pub(crate) fn cart_href(store: Option<&Store>) -> String {
     format!("?m=shop&c=cart{}", s_param(slug_of(store)))
 }
 
+/// The storefront header's "View Cart (N)" chip (myshop-ui 03): a compact
+/// bordered link to the store-scoped cart (`fa-cart-shopping` mark + the
+/// label + the total-quantity count in parentheses, the count riding the
+/// label's muted color — no separate badge / accent). `count` is the
+/// total-quantity value the caller computes (the `cart_count` seam — the
+/// "includes delisted lines" rule lives there); an empty bag is `(0)`.
+pub fn cart_header_button(lang: Language, store: Option<&Store>, count: usize) -> Pre {
+    html! {
+        a class="cart-chip"
+           href=(maud::PreEscaped(cart_href(store))) {
+            i class="fa-solid fa-cart-shopping" {};
+            (format!("{} ({count})", t(lang, "View Cart", "ดูตะกร้า")))
+        }
+    }
+}
+
 /// The checkout CTA's target (spec §3.1's `c=checkout` — ticket 11): the
 /// store-scoped cart's next step.
 pub(crate) fn checkout_href(store: Option<&Store>) -> String {
@@ -172,7 +188,9 @@ pub fn home(lang: Language, store: Option<&Store>, active: HomeTab, listings: &[
                 h1 { (name) }
                 @if let Some(s) = store {
                     p { (s.business_name.as_str()) }
-                    div class="shop-currency" { (s.currency.as_str()) }
+                    @if !s.tagline.is_empty() {
+                        div class="shop-tagline" { (s.tagline.as_str()) }
+                    }
                 }
             }
             @if listings.is_empty() {
