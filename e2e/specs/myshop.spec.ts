@@ -463,3 +463,22 @@ test("act 5 — media: the product image loads from the c=media route", async ({
   });
   expect(thumbNatural, "the office thumb decodes").toBeGreaterThan(0);
 });
+
+// --- Act 6: the header brand chip ------------------------------------------
+// the top-left "MyShop" wordmark is a compact header chip (the
+// language-switcher's bordered-chip treatment) linking back to the app's
+// home (the m=home landing / published-store directory). From any surface
+// the chip's href is the landing; clicking it lands on the directory.
+test("act 6 — the header brand chip links back to the app home", async ({
+  page,
+}) => {
+  // From a storefront page: the chip is a link to the landing.
+  await page.goto("/?m=shop&c=home");
+  const brand = page.locator(".site-header a.brand");
+  await expect(brand).toHaveAttribute("href", "?m=home&c=home&a=home");
+  await expect(brand).toContainText("MyShop");
+  // Clicking lands on the app home (the published-store directory).
+  await brand.click();
+  await expect(page).toHaveURL(/\?m=home/);
+  await expect(page.locator(".home-directory")).toBeVisible();
+});
