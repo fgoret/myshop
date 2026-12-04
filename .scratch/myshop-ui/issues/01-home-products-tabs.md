@@ -1,7 +1,7 @@
 # 01 — Tabbed store home (Featured | All products) + "continue shopping" → home
 
 Type: task
-Status: claimed
+Status: resolved
 
 ## Question
 
@@ -96,6 +96,87 @@ Gates green: `cargo fmt --all -- --check`,
 
 ## Answer
 
-_(written at implement time: the exact view / controller / CSS edits, the new
-`home_catalog_href` seam, the `.shop-tabs` component, the updated pin list,
-and the gate results.)_
+**Tabbed home (part A)** — `crates/app/src/shop/views.rs`:
+- New `pub enum HomeTab { Featured, All }` (`Debug/Clone/Copy/PartialEq/Eq`) —
+  the controller's `&tab=` seam (absent / unknown → `Featured`, `"all"` → `All`).
+- New `home_catalog_href(store)` = `?m=shop&c=home&tab=all` +
+  `s_param(slug_of(store))` (Tab 2's target + the retired `c=products`
+  302-forward + the "Back to products" links). `home_href` stays bare (the
+  Featured default + the "Continue shopping" links).
+- `views::home` gains an `active: HomeTab` argument. The "Featured" inner
+  `h2.group-title` is dropped; the tab bar (`div.shop-tabs` → two `a.shop-tab`,
+  the active one `shop-tab-active`) renders only when the store has products.
+  `Featured` renders the first-8 launcher-card grid
+  (`&listings[..min(len, FEATURED_COUNT)]` — no new query); `All` renders the
+  full one-shot `product_table` (the retired `c=products` fragment, the "Products
+  arrive here" empty message). An empty store shows the banner + "Products arrive
+  here" empty state (no tab bar) on either tab.
+- `views::products` is removed; `product_table` stays (home All tab + `c=search`).
+
+**Retire `c=products` (part B)** — `shop_controller.rs`:
+- `dispatch`'s `Some("products")` arm is a 302 → `views::home_catalog_href(store)`;
+  the `products_page` helper is dropped (no "No such screen" 404).
+- `mod.rs` / controller module docs updated to note the tab bar + the retired route.
+
+**Back / continue links (parts C + D)** — `views.rs`:
+- "Back to products" (`product_detail` + the `product_missing` 404) →
+  `home_catalog_href` (the All tab). Copy unchanged.
+- "Continue shopping" → bare `home_href` (Featured): the new ghost button in the
+  populated cart's `.cart-actions` (immediately left of the primary Checkout CTA,
+  no icon), `cart_empty`, `order` (`.shop-order-actions`), and `order_missing`.
+
+**Checkout empty-cart redirect (part E)** — `shop_controller.rs`:
+- `empty_bag_back_to_store` now 302 → `views::home_href` (was `products_href`),
+  both arms (`checkout_page` + `place_order_action`); the log line reads "→ the
+  store home screen".
+
+**CSS (parts A + D)** — `static/css/myshop.css` (35-token contract intact; the
+static-tree pin holds):
+- New `.shop-tabs` / `.shop-tab` / `.shop-tab-active` storefront component: quiet
+  text tabs (the hedgerow "quiet text tabs" note), the active tab accented with
+  the store's `--brand` token as a 2px underline over the bar's 1px `--border-c`.
+- `.cart-actions` is now a spaced flex row (`gap`, `justify-content:flex-end`)
+  with the `.btn-ghost` `width:auto` / `inline-flex` treatment (the "Continue
+  shopping" ghost left of the primary Checkout CTA).
+
+**Pins** — `crates/app/tests/cgi_harness.rs`:
+- `the_default_store_home_…` now pins the tab bar (both hrefs, the active Featured
+  tab, and that the inner `group-title` is gone) + the first-8 cards.
+- `the_home_all_tab_lists_all_twenty_four_visible_in_sort_order` (was the
+  `c=products` pin) → `c=home&tab=all`: the 24-row one-shot table + the active All tab.
+- New `the_retired_products_route_forwards_to_the_home_all_tab` → `c=products` 302
+  (no-DB bare + the live store-scoped forward).
+- Product-detail "Back to products" + the product-404 "Back to products" →
+  `c=home&tab=all&s=…`.
+- "Continue shopping" → `c=home&s=…`: the new populated-cart ghost (asserted left
+  of the Checkout CTA), the empty-cart state, the order page, and the order-404.
+- The checkout empty-cart redirects (no-DB + live) → `?m=shop&c=home[&s=…]`.
+- The office CRUD cross-surface storefront checks (create / delist / re-list /
+  delete) read the storefront through `c=home&tab=all&s=port12tmp`.
+- The no-DB unit pin reworked: `c=search` keeps the table region + the miss empty
+  state + the form; `c=home&tab=all` (no products) degrades to the banner + the
+  empty state (no tab bar, no table); the `c=products` dispatch arm is a 302.
+
+**e2e** — `e2e/specs/myshop.spec.ts` (verified against the freshly deployed static
+binary; 5/5 acts green):
+- Act 1 gains a Featured→All→Featured tab switch (the full-page `c=home&tab=all`
+  request + the one-shot table, back to the card grid).
+- Act 2's storefront checks read the "All products" tab (`c=home&tab=all`).
+- Act 4's tab-bar copy assertion moves from the dropped `.group-title` to
+  `.shop-tabs .shop-tab` (en "Featured" / th "สินค้าเด่น").
+
+**Cross-effort doc** — `.scratch/myshop-port/spec.md` §3.1: the `c=home` row notes
+the two-tab bar (`&tab=all` = the all-products list); the `c=products` row is
+marked retired (absorbed into `c=home&tab=all`, old URLs 302-forward).
+
+**Gates** — all green: `cargo fmt --all -- --check`;
+`cargo clippy --all-targets -- -D warnings`; `cargo test --workspace`. Playwright
+e2e: 5/5 acts pass against the freshly deployed static binary.
+
+## Comments
+
+- 2026-12-04 — Implemented + resolved via `/implement`. The tabbed home
+  (Featured | All products), the retired `c=products` 302-forward, the
+  "Back to products" → All-tab and "Continue shopping" → home re-pointing, and
+  the checkout empty-cart → home redirect are all in; pins + e2e updated and
+  verified against the deployed binary; gates green.

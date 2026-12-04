@@ -20,8 +20,9 @@ surface that effort shipped. One ticket at a time; scope grows as needed.
   `cargo fmt --all -- --check` + `cargo clippy --all-targets -- -D warnings`
   + `cargo test --workspace`.
 - **Ticket numbers** start at 01 in this effort.
-- **In progress**: [01 — Tabbed store home (Featured | All products) + "continue shopping" → home](issues/01-home-products-tabs.md) — the storefront `c=home` becomes a two-tab page ("Featured" = the first-8 launcher-card grid, "All products" = the full one-shot products table); the standalone `c=products` route is retired (the catalog now lives at `c=home&tab=all`); the four "Continue shopping" links + the checkout empty-cart redirect point at the bare store home; the product-detail / product-404 "Back to products" links point at the All products tab.
 
 ## Decisions so far
 
 <!-- one line per closed ticket: gist + link; the full Answer stays in issues/NN-*.md -->
+
+- [01 — Tabbed store home (Featured | All products) + "continue shopping" → home](issues/01-home-products-tabs.md): the storefront `c=home` is now a two-tab page (server-side `&tab=`; "Featured" default = the first-8 launcher-card grid, "All products" = the full one-shot `myshop-table` via the kept `product_table` — the tab bar renders only when the store has products); the standalone `c=products` route is retired (a 302-forward to `c=home&tab=all`, `views::products`/`products_href` dropped, a new `home_catalog_href` seam added); the product-detail / product-404 "Back to products" links point at the All tab, and all four "Continue shopping" links (the new populated-cart ghost left of the Checkout CTA, `cart_empty`, `order`, `order_missing`) + the checkout empty-cart redirect point at the bare store home; new `.shop-tabs`/`.shop-tab`/`.shop-tab-active` component + the `.cart-actions` spaced-row/`.btn-ghost` treatment on the 35-token contract; pins + e2e updated, gates green.
