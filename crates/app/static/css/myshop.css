@@ -315,10 +315,14 @@ option{ background-color:var(--card-bg); color:var(--text-muted); }
   border-bottom:1px solid var(--border-c);
   display:flex; align-items:center; justify-content:space-between;
   height:3rem; padding:0 .75rem; max-width:72rem; margin:0 auto; }
-/* The MyShop wordmark: typographic Inter 600 + the fa-bag-shopping mark
-   (spec §4.5), brand-coloured icon. */
-.brand{ display:inline-flex; align-items:center; gap:.4rem; font-size:1rem; font-weight:600;
-  letter-spacing:-.01em; color:var(--text-primary); text-decoration:none; }
+/* The MyShop brand chip (myshop-ui 02): the compact home-link button —
+   the language switcher's bordered-chip treatment, brand-coloured mark. */
+.brand{ display:inline-flex; align-items:center; gap:.35rem; width:auto;
+  font-size:.7rem; font-weight:600; color:var(--text-muted);
+  background:var(--field-bg); border:1px solid var(--border-c);
+  border-radius:var(--field-radius); padding:.18rem .45rem; line-height:1.2;
+  text-decoration:none; transition:color .15s,border-color .15s; }
+.brand:hover{ color:var(--text-primary); border-color:var(--brand); }
 .brand i{ color:var(--brand); }
 /* Header title: the storefront's current-store context label (spec
    §4.5 — the store name rides the top bar's middle slot). */

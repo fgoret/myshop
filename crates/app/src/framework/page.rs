@@ -10,7 +10,8 @@
 //! off the `MYSHOP_SEND_MINIFIED_LIBS` env var — plus, on office pages
 //! only, the synchronous inline office theme IIFE), the `.site-header`
 //! top bar (the MyShop wordmark — Inter 600 + the `fa-bag-shopping` mark,
-//! spec §4.5; the storefront's store-name context label; the header
+//! spec §4.5; the wordmark is a home-link chip, myshop-ui 02; the
+//! storefront's store-name context label; the header
 //! controls: the extra control — the office store switcher — before the
 //! language switcher, and the office light/dark theme `<select
 //! id="themeSelect">` on office pages), and a `<main>` that splices the
@@ -77,6 +78,10 @@ pub const FLASH_TAG: &str = "flash";
 /// The template appends the target language's `&lang=<th|en>` (the current
 /// language's opposite) and splices the whole href as `maud::PreEscaped`.
 pub const SWITCH_LANG_HREF: &str = "?m=home&c=home&a=switch_lang";
+
+/// The application's home (the `m=home` landing, spec §4.5) — the
+/// `.site-header` brand chip's link target (ticket myshop-ui 02).
+pub const SITE_HOME_HREF: &str = "?m=home&c=home&a=home";
 
 /// The office light/dark theme script (ticket 08; the spider7-mechanism
 /// head IIFE reshaped for the two-surface model, spec §4.6):
@@ -282,9 +287,11 @@ pub fn render_page(
             }
             body {
                 header class="site-header" {
-                    // The MyShop wordmark: Inter 600 + the fa-bag-shopping
-                    // mark (spec §4.5) — the same brand on every surface.
-                    div class="brand" {
+                    // The MyShop brand chip (ticket myshop-ui 02): the
+                    // compact, header-aligned button linking back to the
+                    // app's home (the `m=home` landing, spec §4.5) — the
+                    // same brand on every surface.
+                    a class="brand" href=(maud::PreEscaped(SITE_HOME_HREF)) {
                         i class="fa-solid fa-bag-shopping" {};
                         "MyShop"
                     }
@@ -440,13 +447,15 @@ mod tests {
         ] {
             assert!(html.contains(asset), "asset {asset}: {html}");
         }
-        // The header's MyShop wordmark: Inter 600 + the bag mark (spec
-        // §4.5).
+        // The header's MyShop brand chip: the bag mark + "MyShop", now a
+        // link back to the app's home (the `m=home` landing; ticket
+        // myshop-ui 02).
         assert!(
             html.contains(r#"class="site-header""#)
                 && html.contains("fa-bag-shopping")
-                && html.contains(">MyShop</div>"),
-            "wordmark: {html}"
+                && html.contains(r#"class="brand" href="?m=home&c=home&a=home""#)
+                && html.contains(">MyShop</a>"),
+            "brand chip: {html}"
         );
         // Landing chrome: no theme select, no office IIFE.
         assert!(!html.contains("themeSelect"), "no theme select: {html}");
