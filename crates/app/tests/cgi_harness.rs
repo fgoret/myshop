@@ -679,6 +679,24 @@ fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
             && body.contains(r#"class="shop-currency">THB"#),
         "the store banner (name, business name, currency): {body}"
     );
+    // The two-tab bar (ticket myshop-ui 01): "Featured" (the active
+    // default) | "All products" — both store-scoped; the "Featured"
+    // tab's href is the bare home, the "All" tab's is c=home&tab=all.
+    // The inner "Featured" h2 is dropped in favor of the tab bar.
+    assert!(
+        body.contains(
+            r#"class="shop-tab shop-tab-active" href="?m=shop&c=home&s=altura">Featured"#,
+        ),
+        "the active Featured tab + its bare-home href: {body}"
+    );
+    assert!(
+        body.contains(r#"href="?m=shop&c=home&tab=all&s=altura">All products"#),
+        "the All products tab + its c=home&tab=all href: {body}"
+    );
+    assert!(
+        !body.contains("group-title"),
+        "the inner Featured h2 is dropped for the tab bar: {body}"
+    );
     // The featured grid: the first 8 listings in `sort_order`, each a
     // launcher card with the store-scoped product href + the `c=media`
     // image URL (640×480) + the price.
@@ -747,20 +765,25 @@ fn the_explicit_store_home_re_scopes_the_surface_and_unknown_s_falls_back() {
     );
 }
 
-/// Ticket 09 spawn pin (spec §8 "products"): all 24 visible listings in
-/// `sort_order` — the simple one-shot list (the census volume is under
-/// the ADR-0010 chunk size; the ticket-09 rendering call), each row the
-/// store-scoped detail href + the store-currency price.
+/// Ticket myshop-ui 01 spawn pin (spec §3.1 `c=home&tab=all`): the home's
+/// "All products" tab — the store's full one-shot `myshop-table` products
+/// list (the retired `c=products` surface), all 24 visible listings in
+/// `sort_order`, each row the store-scoped detail href + the store-currency
+/// price; the "All products" tab is the active one.
 #[test]
-fn the_products_screen_lists_all_twenty_four_visible_in_sort_order() {
+fn the_home_all_tab_lists_all_twenty_four_visible_in_sort_order() {
     let (test_db, _db) = match census_db() {
         Some(c) => c,
         None => return,
     };
     let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
 
-    let out = spawn_cgi(Some("m=shop&c=products"), &db_env);
+    let out = spawn_cgi(Some("m=shop&c=home&tab=all"), &db_env);
     let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"class="shop-tab shop-tab-active" href="?m=shop&c=home&tab=all&s=altura">All products"#),
+        "the All products tab is active: {body}"
+    );
     assert!(
         body.contains(r#"class="myshop-table-grid""#),
         "the list-table region: {body}"
@@ -783,6 +806,31 @@ fn the_products_screen_lists_all_twenty_four_visible_in_sort_order() {
         .expect("listing 24 present");
     assert!(lamp < sideboard, "sort_order order on the wire");
     assert!(body.contains("฿150.00"), "the store-currency price: {body}");
+}
+
+/// Ticket myshop-ui 01 spawn pin (spec §3.1 `c=products`): the retired
+/// standalone products route 302-forwards to the home's "All products"
+/// tab (`c=home&tab=all`) — old `c=products` URLs forward, no "No such
+/// screen" 404. No-DB arm: the bare forward (no resolved store); the
+/// live arm: the store-scoped forward.
+#[test]
+fn the_retired_products_route_forwards_to_the_home_all_tab() {
+    // No-DB degrade: no resolved store → the bare catalog-tab forward.
+    let out = spawn_cgi(Some("m=shop&c=products"), NO_DB_ENV);
+    wire::assert_redirect(out, "?m=shop&c=home&tab=all");
+
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+
+    // Absent `s=` → the default store (`altura`) scoping.
+    let out = spawn_cgi(Some("m=shop&c=products"), &db_env);
+    wire::assert_redirect(out, "?m=shop&c=home&tab=all&s=altura");
+    // An explicit `s=` carries through to the forward.
+    let out = spawn_cgi(Some("m=shop&c=products&s=sundial"), &db_env);
+    wire::assert_redirect(out, "?m=shop&c=home&tab=all&s=sundial");
 }
 
 /// Ticket 09 spawn pin (spec §8 "search"): the store-scoped `LIKE` over
@@ -885,8 +933,8 @@ fn the_product_detail_pins_the_image_price_and_the_add_to_cart_cta() {
         "the add-to-cart CTA targets do_add, store-scoped: {body}"
     );
     assert!(
-        body.contains(r#"href="?m=shop&c=products&s=altura""#),
-        "the back link: {body}"
+        body.contains(r#"href="?m=shop&c=home&tab=all&s=altura""#),
+        "the back link (the home's All products tab, ticket myshop-ui 01): {body}"
     );
 
     // Unknown product → the 404 page (never a 500).
@@ -894,6 +942,10 @@ fn the_product_detail_pins_the_image_price_and_the_add_to_cart_cta() {
     let (headers, body) = wire::split_out(out);
     assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
     assert!(body.contains("No such product."), "the 404 arm: {body}");
+    assert!(
+        body.contains(r#"href="?m=shop&c=home&tab=all&s=altura">Back to products"#),
+        "the 404's back link (the home's All products tab, ticket myshop-ui 01): {body}"
+    );
 
     // Another store's product id → the same 404 (store-scoped resolution).
     let out = spawn_cgi(Some("m=shop&c=product&s=sundial&id=1"), &db_env);
@@ -1113,6 +1165,18 @@ fn do_add_classic_wires_the_session_and_the_line_lands_on_the_cart_page() {
     assert!(
         body.contains(r#"href="?m=shop&c=checkout&s=altura""#) && body.contains("Checkout"),
         "the checkout CTA targets the store-scoped c=checkout: {body}"
+    );
+    // The "Continue shopping" ghost (ticket myshop-ui 01): the bare home
+    // href, sitting immediately left of the checkout CTA.
+    let continue_shopping = body
+        .find(r#"href="?m=shop&c=home&s=altura">Continue shopping"#)
+        .expect("the continue-shopping ghost link");
+    let checkout_cta = body
+        .find(r#"href="?m=shop&c=checkout&s=altura""#)
+        .expect("the checkout CTA");
+    assert!(
+        continue_shopping < checkout_cta,
+        "the continue-shopping ghost sits left of the checkout CTA: {body}"
     );
 }
 
@@ -1533,12 +1597,13 @@ fn seed_altura_cart(tag: &str) -> (String, String, String) {
 
 /// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the checkout screen's
 /// empty-cart arm → back to the store. No-DB shape: absent session (no
-/// lines) + no resolved store → the 302 to the bare products screen.
+/// lines) + no resolved store → the 302 to the bare store home screen
+/// (ticket myshop-ui 01: the "Continue shopping" / empty-cart default).
 #[test]
 fn the_checkout_empty_cart_arm_renders_back_to_the_store() {
     // No-DB arm (the ticket's no-DB pin): no session, no store.
     let out = spawn_cgi(Some("m=shop&c=checkout"), NO_DB_ENV);
-    wire::assert_redirect(out, "?m=shop&c=products");
+    wire::assert_redirect(out, "?m=shop&c=home");
     // The no-DB `do_place` lands the same arm: the bag is keyed by the
     // resolved store's slug, so no store → no bag → the empty-cart 302
     // fires before the name/email validation (the validation failure's
@@ -1549,7 +1614,7 @@ fn the_checkout_empty_cart_arm_renders_back_to_the_store() {
         "name=No%20Db&email=no@db.example",
         NO_DB_ENV,
     );
-    wire::assert_redirect(out, "?m=shop&c=products");
+    wire::assert_redirect(out, "?m=shop&c=home");
 
     // Live arm (store-scoped back target): the census DB, a fresh
     // session with an empty bag.
@@ -1559,7 +1624,7 @@ fn the_checkout_empty_cart_arm_renders_back_to_the_store() {
     };
     let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
     let out = spawn_cgi(Some("m=shop&c=checkout&s=altura"), &db_env);
-    wire::assert_redirect(out, "?m=shop&c=products&s=altura");
+    wire::assert_redirect(out, "?m=shop&c=home&s=altura");
 }
 
 /// Ticket 11 spawn pin (spec §3.1 `c=checkout`): the form + the order
@@ -2046,6 +2111,12 @@ fn the_order_lookup_pins_the_st_key_alone_the_order_store_context_and_the_404() 
         body.contains(r#"<span class="cart-total">฿606.00</span>"#),
         "the census order's total: {body}"
     );
+    // The order's "Continue shopping" (ticket myshop-ui 01): the bare
+    // home href on the order's own store.
+    assert!(
+        body.contains(r#"href="?m=shop&c=home&s=altura">Continue shopping"#),
+        "the order continue-shopping targets the bare home: {body}"
+    );
     // …and on another store's storefront (the `s=` param is inert — the
     // lookup is the ST- key alone).
     let out = spawn_cgi(
@@ -2079,8 +2150,8 @@ fn the_order_lookup_pins_the_st_key_alone_the_order_store_context_and_the_404() 
         assert!(headers.starts_with("Status: 404\r\n"), "headers: {headers}");
         assert!(
             body.contains("Order not found.")
-                && body.contains(r#"href="?m=shop&c=products&s=altura""#),
-            "the friendly 404 + the store-scoped continue-shopping link: {body}"
+                && body.contains(r#"href="?m=shop&c=home&s=altura""#),
+            "the friendly 404 + the store-scoped continue-shopping link (the bare home, ticket myshop-ui 01): {body}"
         );
     }
 }
@@ -2140,6 +2211,12 @@ fn do_add_unknown_product_flashes_and_creates_no_line() {
     assert!(
         body.contains("Your cart is empty") && !body.contains("Table Lamp"),
         "the region stays empty: {body}"
+    );
+    // The empty-cart "Continue shopping" (ticket myshop-ui 01): the bare
+    // home href, not the retired products screen.
+    assert!(
+        body.contains(r#"href="?m=shop&c=home&s=altura">Continue shopping"#),
+        "the empty-cart continue-shopping targets the bare home: {body}"
     );
 }
 
@@ -3149,7 +3226,7 @@ fn the_office_product_do_save_create_writes_the_rows_and_shows_on_the_storefront
     );
     // ...and the storefront's next render shows it.
     let out = spawn_cgi(
-        Some("m=shop&c=products&s=port12tmp"),
+        Some("m=shop&c=home&tab=all&s=port12tmp"),
         &[("MYSHOP_DB_NAME", db_env)],
     );
     let (_headers, body) = wire::split_out(out);
@@ -3245,7 +3322,7 @@ fn the_office_product_do_save_edit_updates_the_product_and_the_listing() {
         "the edited product on the office list: {body}"
     );
     let out = spawn_cgi(
-        Some("m=shop&c=products&s=port12tmp"),
+        Some("m=shop&c=home&tab=all&s=port12tmp"),
         &[("MYSHOP_DB_NAME", db_env)],
     );
     let (_headers, body) = wire::split_out(out);
@@ -3266,7 +3343,7 @@ fn the_office_product_do_save_edit_updates_the_product_and_the_listing() {
         "the re-list redirects: {headers}"
     );
     let out = spawn_cgi(
-        Some("m=shop&c=products&s=port12tmp"),
+        Some("m=shop&c=home&tab=all&s=port12tmp"),
         &[("MYSHOP_DB_NAME", db_env)],
     );
     let (_headers, body) = wire::split_out(out);
@@ -3354,7 +3431,7 @@ fn the_office_product_do_delete_removes_the_rows_and_soft_deletes_the_media() {
 
     // Cross-surface: the storefront drops the product.
     let out = spawn_cgi(
-        Some("m=shop&c=products&s=port12tmp"),
+        Some("m=shop&c=home&tab=all&s=port12tmp"),
         &[("MYSHOP_DB_NAME", db_env)],
     );
     let (_headers, body) = wire::split_out(out);
