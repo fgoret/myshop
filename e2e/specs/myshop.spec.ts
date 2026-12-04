@@ -98,6 +98,26 @@ test("act 1 — storefront: themed home, add to cart, in-place qty swap, checkou
   await expect(cards.first()).toContainText("Table Lamp");
   await expect(cards.first()).toContainText("฿150.00");
 
+  // The two-tab bar (ticket myshop-ui 01): "Featured" (the active
+  // default) | "All products". "All products" is a full-page request to
+  // c=home&tab=all (the retired c=products surface now lives there) — the
+  // store's one-shot products table; no htmx / client JS. Switch to it and
+  // back (the card grid stands again on Featured).
+  await expect(page.locator(".shop-tabs .shop-tab").first()).toHaveClass(
+    /shop-tab-active/,
+  );
+  await page.locator(".shop-tabs .shop-tab", { hasText: "All products" }).click();
+  await expect(page).toHaveURL(/c=home&tab=all/);
+  await expect(
+    page.locator(".myshop-table .myshop-row").first(),
+  ).toBeVisible();
+  await page
+    .locator(".shop-tabs .shop-tab", { hasText: "Featured" })
+    .click();
+  await expect(
+    page.locator(".shop-home .cards .module-card").first(),
+  ).toBeVisible();
+
   // Product 1 (the census's first altura product) → add to cart: the
   // CTA is the classic wire (the GET do_add → the 302 back to the cart
   // page; the link carries no htmx attribute).
@@ -183,8 +203,9 @@ test("act 1 — storefront: themed home, add to cart, in-place qty swap, checkou
 // --- Act 2: the office acts ------------------------------------------------
 // pick a different store theme → the storefront re-renders in that
 // theme (and back — the census pin is restored); create a product → it
-// appears in the office list + the storefront `c=products` (then delete
-// it: the schema stays census-shaped).
+// appears in the office list + the storefront's "All products" tab
+// (`c=home&tab=all`, the retired `c=products` surface) (then delete it:
+// the schema stays census-shaped).
 test("act 2 — office: the theme pick re-renders the storefront; the created product appears in the shop", async ({
   page,
 }) => {
@@ -262,9 +283,10 @@ test("act 2 — office: the theme pick re-renders the storefront; the created pr
   await expect(officeRow).toBeVisible();
   await expect(officeRow.locator(".office-product-thumb")).toBeVisible();
 
-  // It appears in the storefront `c=products` for the store, at the
+  // It appears in the storefront's "All products" tab (the retired
+  // `c=products` surface, now `c=home&tab=all`) for the store, at the
   // store currency's price (kinema: THB).
-  await page.goto(`/?m=shop&c=products&s=${STORE}`);
+  await page.goto(`/?m=shop&c=home&tab=all&s=${STORE}`);
   const shopRow = page.locator(".myshop-table .myshop-row", { hasText: NEW_NAME });
   await expect(shopRow).toBeVisible();
   await expect(shopRow).toContainText("฿19.99");
@@ -283,7 +305,7 @@ test("act 2 — office: the theme pick re-renders the storefront; the created pr
     "Product deleted.",
   );
   await expect(page.locator("#product-list")).not.toContainText(NEW_NAME);
-  await page.goto(`/?m=shop&c=products&s=${STORE}`);
+  await page.goto(`/?m=shop&c=home&tab=all&s=${STORE}`);
   await expect(
     page.locator(".myshop-table .myshop-row", { hasText: NEW_NAME }),
   ).toHaveCount(0);
@@ -355,7 +377,9 @@ test("act 4 — en/th: the header switcher round-trips both surfaces", async ({
   // default).
   await page.goto("/?m=shop&c=home");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.locator(".shop-home .group-title")).toHaveText("Featured");
+  await expect(page.locator(".shop-tabs .shop-tab").first()).toHaveText(
+    "Featured",
+  );
   await expect(page.locator("a.lang-switch")).toHaveText("TH");
   await expect(page.locator("a.lang-switch")).toHaveAttribute(
     "href",
@@ -373,7 +397,9 @@ test("act 4 — en/th: the header switcher round-trips both surfaces", async ({
   );
   expect(langCookie, "mshop_lang cookie after toggling to th").toBeDefined();
   expect(langCookie?.value).toBe("th");
-  await expect(page.locator(".shop-home .group-title")).toHaveText("สินค้าเด่น");
+  await expect(page.locator(".shop-tabs .shop-tab").first()).toHaveText(
+    "สินค้าเด่น",
+  );
   await expect(page.locator(".header-title")).toHaveText("Altura Home Goods");
   await expect(page.locator("a.lang-switch")).toHaveText("EN");
   await expect(page.locator("a.lang-switch")).toHaveAttribute(
