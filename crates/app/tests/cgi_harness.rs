@@ -429,6 +429,76 @@ fn the_header_brand_chip_links_back_to_the_app_home() {
     }
 }
 
+/// Ticket myshop-ui 03 spawn pin (spec §4.5): the storefront header
+/// carries the "View Cart (N)" chip — the `fa-cart-shopping` mark + the
+/// label + the total-quantity count in the same muted color, the
+/// language-switcher's bordered-chip treatment — as the new rightmost
+/// control, **after** the language switcher, linking to the store-scoped
+/// cart. On the no-DB / no-store degrade the count is `(0)` and the
+/// target drops the `s=` param.
+#[test]
+fn the_storefront_header_carries_the_view_cart_chip_after_the_lang_switch() {
+    let out = spawn_cgi(Some("m=shop&c=home"), NO_DB_ENV);
+    let (_headers, body) = wire::split_out(out);
+    // The chip: the .cart-chip link + the fa-cart-shopping mark + the
+    // label + the `(0)` count (the no-DB / no-store degrade is an empty
+    // bag); the target drops the `s=` param on the degrade.
+    assert!(
+        body.contains(r#"class="cart-chip" href="?m=shop&c=cart""#)
+            && body.contains("fa-cart-shopping")
+            && body.contains("View Cart (0)"),
+        "the View Cart chip on the no-DB degrade: {body}"
+    );
+    // The chip is inside `.header-controls`, after the language switcher
+    // (the storefront's new rightmost control).
+    let controls = body
+        .split_once(r#"<div class="header-controls">"#)
+        .expect("header-controls open")
+        .1;
+    assert!(
+        controls
+            .find(r#"class="lang-switch""#)
+            .expect("lang-switch")
+            < controls.find(r#"class="cart-chip""#).expect("cart-chip"),
+        "the View Cart chip follows the language switcher: {controls}"
+    );
+}
+
+/// Ticket myshop-ui 03 spawn pin (live census, spec §4.5): the
+/// storefront's "View Cart (N)" chip targets the store-scoped cart — the
+/// `s=` param resolves the default store's slug (`altura`).
+#[test]
+fn the_storefront_view_cart_chip_is_store_scoped_on_the_live_census() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = [("MYSHOP_DB_NAME", test_db.as_str())];
+    let out = spawn_cgi(Some("m=shop&c=home"), &db_env);
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"class="cart-chip" href="?m=shop&c=cart&s=altura""#)
+            && body.contains("View Cart (0)"),
+        "the store-scoped View Cart chip (empty bag on the home): {body}"
+    );
+}
+
+/// Ticket myshop-ui 03 spawn pin: the "View Cart (N)" chip is a
+/// storefront-only control — the office + landing pass `None` for the
+/// `header_trailing` slot, so the chip (and its `fa-cart-shopping` mark,
+/// which nothing else on those surfaces uses) never appears there.
+#[test]
+fn the_view_cart_chip_is_storefront_only_not_on_office_or_landing() {
+    for q in ["m=office&c=home", "m=home&c=home&a=home"] {
+        let out = spawn_cgi(Some(q), NO_DB_ENV);
+        let (_headers, body) = wire::split_out(out);
+        assert!(
+            !body.contains(r#"class="cart-chip""#) && !body.contains("fa-cart-shopping"),
+            "no View Cart chip on {q}: {body}"
+        );
+    }
+}
+
 /// Ticket 08 spawn pin (spec §4.5): the landing renders the house
 /// `default` theme, the wordmark, and no theme select / IIFE.
 #[test]
@@ -693,8 +763,9 @@ fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
     assert!(
         body.contains("<h1>Altura Home Goods</h1>")
             && body.contains("Altura Goods Co.")
-            && body.contains(r#"class="shop-currency">THB"#),
-        "the store banner (name, business name, currency): {body}"
+            && body.contains(r#"class="shop-tagline">Everyday essentials for a well-kept home."#),
+        "the store banner (name, business name, tagline — not the currency \
+         code): {body}"
     );
     // The two-tab bar (ticket myshop-ui 01): "Featured" (the active
     // default) | "All products" — both store-scoped; the "Featured"
@@ -737,6 +808,57 @@ fn the_default_store_home_pins_the_banner_and_the_first_eight_cards() {
         !body.contains(r#"href="?m=shop&c=product&id=9&s=altura""#),
         "the 9th listing stays off the home: {body}"
     );
+}
+
+/// Ticket myshop-ui 03 spawn pin (live census): the home banner shows the
+/// store's tagline **only when it is non-empty** — an empty-tagline store's
+/// banner is just the store name (h1) + the business name (p), with no
+/// tagline line (no blank / placeholder row).
+#[test]
+fn the_empty_tagline_home_banner_omits_the_tagline_line() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+
+    // Empty altura's tagline through the ORM (the pin's write stays out
+    // of the read pre-state; restore at the end).
+    let altura_id: i32 = db
+        .single("select id from stores where store_slug = 'altura'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the altura store id");
+    let census_tagline = db
+        .single(&format!(
+            "select tagline from stores where id = {altura_id}"
+        ))
+        .unwrap()
+        .expect("the census tagline reads back");
+    db.execute(&format!(
+        "update stores set tagline = '' where id = {altura_id}"
+    ))
+    .expect("the tagline empties");
+
+    let out = spawn_cgi(Some("m=shop&c=home"), &[("MYSHOP_DB_NAME", db_env)]);
+    let (_headers, body) = wire::split_out(out);
+    // The banner stands with the name + business name only — no tagline
+    // line (the empty-tagline arm drops the div outright).
+    assert!(
+        body.contains("<h1>Altura Home Goods</h1>") && body.contains("Altura Goods Co."),
+        "the banner's name + business name: {body}"
+    );
+    assert!(
+        !body.contains(r#"class="shop-tagline""#),
+        "no tagline line on the empty-tagline store: {body}"
+    );
+
+    // Restore the census tagline.
+    let restored = common::framework::stuff::qs(&census_tagline);
+    db.execute(&format!(
+        "update stores set tagline = '{restored}' where id = {altura_id}"
+    ))
+    .expect("the census tagline restores");
 }
 
 /// Ticket 09 spawn pin (spec §8 "storefront home", per-store): an
@@ -1195,6 +1317,95 @@ fn do_add_classic_wires_the_session_and_the_line_lands_on_the_cart_page() {
         continue_shopping < checkout_cta,
         "the continue-shopping ghost sits left of the checkout CTA: {body}"
     );
+}
+
+/// Ticket myshop-ui 03 spawn pin (live census): the "View Cart (N)"
+/// chip's count is the **total quantity** across the resolved store's
+/// bag lines — including the unavailable / delisted lines (the count
+/// answers "how many items did you put in the cart," independent of
+/// current availability; the cart subtotal's resolvable-only rule does
+/// not apply). The bag is driven through the `do_add` wire, then product
+/// 1 is delisted — its qty still stands in the header count.
+#[test]
+fn the_view_cart_count_is_the_total_quantity_including_the_delisted_lines() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("cart_count");
+
+    let altura_id: i32 = db
+        .single("select id from stores where store_slug = 'altura'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the altura store id");
+
+    // Drive the bag through the do_add wire: product 1 → qty 2, product 2
+    // → qty 3 (two lines, total qty 5). A `qty` param on do_add is the
+    // set-to-target upsert; a new line lands at the target.
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=1&qty=2&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    let id = mshop_session_id(&headers).expect("the guest-session cookie");
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&a=do_add&id=2&qty=3&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, _body) = wire::split_out(out);
+    // The bag now carries both lines (total qty 5).
+    let file = session_file(&sessions, &id);
+    assert!(
+        file.contains(r#""cart_altura":"1:2,2:3""#),
+        "the seeded bag carries both lines: {file}"
+    );
+
+    // Delist product 1 in altura (its store_products visibility off): the
+    // line no longer resolves, but its qty still stands in the count.
+    db.execute(&format!(
+        "update store_products set is_visible = 0 \
+         where product_id = 1 and store_id = {altura_id}"
+    ))
+    .expect("product 1 delists");
+
+    // The cart page: the header's View Cart chip carries the total
+    // quantity (5 — the delisted line's 2 + the resolvable line's 3); the
+    // region shows product 1's line as "no longer available".
+    let out = spawn_cgi(
+        Some("m=shop&c=cart&s=altura"),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("HTTP_COOKIE", &format!("mshop={id}")),
+        ],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains("View Cart (5)"),
+        "the header count is the total quantity, the delisted line \
+         included: {body}"
+    );
+    assert!(
+        body.contains("No longer available"),
+        "the delisted line renders its unavailable shape: {body}"
+    );
+
+    // Restore the census visibility (the pin's write stays out of the
+    // read pre-state).
+    db.execute(&format!(
+        "update store_products set is_visible = 1 \
+         where product_id = 1 and store_id = {altura_id}"
+    ))
+    .expect("product 1 re-lists");
 }
 
 /// Ticket 10 spawn pin (spec §8 "cart add … htmx shape"): the same
@@ -2615,15 +2826,17 @@ fn the_office_settings_do_save_validates_writes_and_flashes_both_wires() {
     );
 
     // Cross-surface visibility: the storefront's next render for pepita
-    // carries the saved banner copy + currency (office writes show on
-    // the storefront with its next page load).
+    // carries the saved banner copy + tagline (office writes show on the
+    // storefront with its next page load; the banner now shows the
+    // tagline, not the currency — myshop-ui 03).
     let out = spawn_cgi(
         Some("m=shop&c=home&s=pepita"),
         &[("MYSHOP_DB_NAME", db_env)],
     );
     let (_headers, body) = wire::split_out(out);
     assert!(
-        body.contains("<h1>Pepita Renamed</h1>") && body.contains(r#"class="shop-currency">EUR"#),
+        body.contains("<h1>Pepita Renamed</h1>")
+            && body.contains(r#"class="shop-tagline">Fresh papercraft and print"#),
         "the storefront banner follows the do_save: {body}"
     );
 

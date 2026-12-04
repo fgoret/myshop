@@ -87,12 +87,31 @@ test("act 1 — storefront: themed home, add to cart, in-place qty swap, checkou
   context,
 }) => {
   // The default store's home (absent `s=` → `altura`): the pinned theme
-  // is server-rendered; the banner carries the store name + currency;
-  // the featured grid is the first-8 boundary.
+  // is server-rendered; the banner carries the store name + the tagline
+  // (myshop-ui 03 — the display line is the tagline, not the currency
+  // code; the currency still drives the card prices below); the featured
+  // grid is the first-8 boundary.
   await page.goto("/?m=shop&c=home");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "altura");
   await expect(page.locator(".shop-banner h1")).toHaveText("Altura Home Goods");
-  await expect(page.locator(".shop-currency")).toHaveText("THB");
+  await expect(page.locator(".shop-tagline")).toHaveText(
+    "Everyday essentials for a well-kept home.",
+  );
+
+  // The storefront's rightmost header control (myshop-ui 03): the
+  // "View Cart (N)" chip — after the language switcher, linking to the
+  // store-scoped cart. The fresh context's bag is empty → (0).
+  const cartChip = page.locator(".site-header .cart-chip");
+  await expect(cartChip).toContainText("View Cart (0)");
+  await expect(cartChip).toHaveAttribute("href", "?m=shop&c=cart&s=altura");
+  // Clicking it lands on the (empty) cart; back to the home to continue.
+  await cartChip.click();
+  await expect(page).toHaveURL(/c=cart/);
+  await expect(page.locator("#cart-region .shop-empty")).toContainText(
+    "Your cart is empty",
+  );
+  await page.goto("/?m=shop&c=home");
+
   const cards = page.locator(".shop-home .cards .module-card");
   expect(await cards.count()).toBe(8);
   await expect(cards.first()).toContainText("Table Lamp");
@@ -127,6 +146,11 @@ test("act 1 — storefront: themed home, add to cart, in-place qty swap, checkou
   await expect(page.locator(".shop-product-price")).toHaveText("฿150.00");
   await page.getByRole("link", { name: "Add to cart" }).click();
   await expect(page).toHaveURL(/c=cart/);
+  // The header's View Cart chip is per-request (myshop-ui 03): this
+  // full-page cart load shows the seeded line's quantity (1).
+  await expect(page.locator(".site-header .cart-chip")).toContainText(
+    "View Cart (1)",
+  );
   // The line: image (the c=media URL), name, the unit price, the total.
   await expect(page.locator("#cart-region .cart-line")).toContainText("Table Lamp");
   await expect(page.locator("#cart-region .cart-line img")).toHaveAttribute(
