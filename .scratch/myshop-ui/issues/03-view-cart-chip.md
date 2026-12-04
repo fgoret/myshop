@@ -1,7 +1,7 @@
 # 03 — Header "View Cart (N)" chip + home banner tagline replaces currency
 
 Type: task
-Status: claimed
+Status: resolved
 
 ## Question
 
@@ -99,3 +99,91 @@ pruning delisted lines from the bag.
 
 Gates green: `cargo fmt --all -- --check`,
 `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`.
+
+## Answer
+
+**A. The "View Cart (N)" chip**
+- `crates/app/src/framework/page.rs`: `render_page` gains a
+  `header_trailing: Option<Pre>` param — the 8th arg, so the settled-design
+  `#[allow(clippy::too_many_arguments)]` — spliced into `.header-controls`
+  **after** the `.lang-switch` element and **before** the office theme
+  `<select>`. Office (`office_controller`) + landing (`home_controller`) pass
+  `None`; every prior call site (incl. the `page.rs` shell tests) gains a
+  `None`. New shell test
+  `render_page_header_trailing_sits_after_the_lang_switch_in_the_header_controls`
+  pins the after-the-lang-chip placement.
+- `crates/app/src/shop/views.rs`: new `pub fn
+  cart_header_button(lang, store, count) -> Pre` — the `.cart-chip` link
+  (`href` = `cart_href(store)`), the `fa-cart-shopping` mark,
+  `t(lang, "View Cart", "ดูตะกร้า")`, and the `({count})` parenthetical in the
+  same muted color as the label (no separate badge / accent).
+- `crates/app/src/shop/shop_controller.rs`: `ShopEnv::cart_count() -> usize`
+  (sum of `qty` over `cart::load_lines(req, &slug)`; `0` when the store is
+  absent) — the total-quantity rule, **including** the unavailable / delisted
+  lines. `ShopEnv::render` passes
+  `Some(views::cart_header_button(self.lang(), self.store.as_ref(), self.cart_count()))`
+  as `header_trailing`, so the chip rides every `m=shop` full-page render
+  (home / product / search / cart / checkout / order + the storefront 404
+  arms), not the office or the landing.
+- `crates/app/static/css/myshop.css`: `.cart-chip` = the `.brand` /
+  `.lang-switch` bordered-chip treatment (`.7rem` / `--field-bg` /
+  `--border-c` 1px / `--field-radius` / small padding + the hover accent on
+  `--brand` + the `--brand`-coloured mark); no new tokens on the 35-token
+  contract.
+
+**B. The home banner: currency → tagline**
+- `crates/app/src/shop/views.rs` `views::home`: the banner's
+  `div.shop-currency { currency }` line is replaced by the store's tagline,
+  rendered **only when non-empty** (`!s.tagline.is_empty()`) — an
+  empty-tagline banner is just `store_name` (h1) + `business_name` (p), no
+  blank / placeholder line. The currency still drives prices
+  (`currency_of` + `fmt_price` untouched — the card / product / cart / order
+  symbols are unchanged).
+- `crates/app/static/css/myshop.css`: `.shop-currency` renamed →
+  `.shop-tagline`; the old bold treatment dropped for a plain muted line
+  matching the `business_name` `p` (`rgba(255,255,255,.85)`, small top
+  margin).
+
+**Pins** — `crates/app/tests/cgi_harness.rs`:
+- `the_storefront_header_carries_the_view_cart_chip_after_the_lang_switch`
+  (no-DB degrade: the chip after the lang switch, `(0)`, target drops `s=`).
+- `the_storefront_view_cart_chip_is_store_scoped_on_the_live_census` (the
+  live census's target is `?m=shop&c=cart&s=altura`).
+- `the_view_cart_chip_is_storefront_only_not_on_office_or_landing`.
+- `the_view_cart_count_is_the_total_quantity_including_the_delisted_lines`
+  (drives a two-line bag through the `do_add` wire — total qty 5 — delists
+  product 1 via the census, and pins the header count at `(5)` with the
+  region's "No longer available" line; the census visibility is restored).
+- `the_empty_tagline_home_banner_omits_the_tagline_line` (empties the census
+  tagline through the ORM + restores; the banner is name + business name
+  only).
+- `the_default_store_home_pins_the_banner_and_the_first_eight_cards` re-pinned
+  to the tagline (`class="shop-tagline">Everyday essentials…`), not the
+  `THB` currency.
+- `the_office_settings_do_save_validates_writes_and_flashes_both_wires`
+  cross-surface check re-pinned to the tagline
+  (`class="shop-tagline">Fresh papercraft and print`), not the `EUR`
+  currency.
+
+**e2e** — `e2e/specs/myshop.spec.ts` act 1: the banner's display line is the
+tagline (not the currency code); the "View Cart (0)" chip's store-scoped
+`href` + the click-through to the (empty) cart; and the per-request "View
+Cart (1)" after the classic add-to-cart's full-page load.
+
+**Gates** — all green: `cargo fmt --all -- --check`;
+`cargo clippy --all-targets -- -D warnings`; `cargo test --workspace`.
+`./deploy-myshop --smoke` 5/5 + Playwright e2e 6/6 against the freshly
+deployed static binary.
+
+## Comments
+
+- 2026-12-04 — Implemented + resolved via `/implement`. Part A: the
+  storefront header's "View Cart (N)" chip (the total-quantity count,
+  including delisted lines, → `?m=shop&c=cart[&s=…]`) spliced **after** the
+  language switcher via a new `render_page` `header_trailing` slot
+  (storefront-only; office + landing pass `None`). Part B: the home
+  banner's currency line replaced by the store's `tagline` (rendered only
+  when non-empty; `.shop-currency` → `.shop-tagline`; the currency still
+  drives prices). Two-axis `/code-review`: Spec — no findings; Standards —
+  no hard violations (one doc-prose duplication trimmed). Pins + e2e
+  updated and verified against the deployed binary; gates green.
