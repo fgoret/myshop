@@ -205,6 +205,9 @@ indexmap, rust_decimal, base64, md5, mysql 28, image 0.25, maud 0.27 in `app`).
     stores (each a whole-row link to that store's storefront home, showing
     `store_name` + `tagline`) + a link into the office; the no-DB / empty
     degrade is the directory's empty-state line (ticket 17).
+  - The `.site-header` wordmark is a compact home-link chip (myshop-ui 02;
+    the language-switcher's bordered-chip treatment) → the app's home
+    (`?m=home&c=home&a=home`), on every surface.
 - Login/logout chrome dropped. Bank/fo-specific shell parts (sidebar accordion,
   module launcher) dropped; the launcher-card grid pattern is reused for the home
   featured-products section.
