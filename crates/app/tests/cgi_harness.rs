@@ -412,6 +412,23 @@ fn the_office_shell_carries_the_light_dark_select_and_the_office_iife() {
     );
 }
 
+/// Ticket myshop-ui 02 spawn pin (spec §4.5): the header's MyShop brand
+/// chip is a compact link back to the app's home (the `m=home` landing) —
+/// the language-switcher-style button on every surface.
+#[test]
+fn the_header_brand_chip_links_back_to_the_app_home() {
+    for q in ["m=shop&c=home", "m=office&c=home", "m=home&c=home&a=home"] {
+        let out = spawn_cgi(Some(q), NO_DB_ENV);
+        let (_headers, body) = wire::split_out(out);
+        assert!(
+            body.contains(r#"class="brand" href="?m=home&c=home&a=home""#)
+                && body.contains(">MyShop</a>")
+                && body.contains("fa-bag-shopping"),
+            "the brand chip is a home link ({q}): {body}"
+        );
+    }
+}
+
 /// Ticket 08 spawn pin (spec §4.5): the landing renders the house
 /// `default` theme, the wordmark, and no theme select / IIFE.
 #[test]
