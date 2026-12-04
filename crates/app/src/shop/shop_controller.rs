@@ -155,6 +155,11 @@ impl<'a> ShopEnv<'a> {
     }
 
     fn render(&self, title: &str, content: Pre) -> String {
+        // The storefront's rightmost header control (myshop-ui 03): the
+        // "View Cart (N)" chip, spliced into `.header-controls` after the
+        // language switcher (the new `header_trailing` slot).
+        let trailing =
+            views::cart_header_button(self.lang(), self.store.as_ref(), self.cart_count());
         render_page(
             self.lang(),
             title,
@@ -164,6 +169,7 @@ impl<'a> ShopEnv<'a> {
             },
             &self.theme,
             None,
+            Some(trailing),
             content,
         )
         .into_string()
@@ -224,6 +230,24 @@ impl<'a> ShopEnv<'a> {
             .as_ref()
             .map(|s| cart::load_lines(self.req, &s.store_slug))
             .unwrap_or_default()
+    }
+
+    /// The header "View Cart (N)" chip's total-quantity count (myshop-ui
+    /// 03): the sum of `qty` over the resolved store's bag lines —
+    /// **including** the unavailable / delisted lines (the count answers
+    /// "how many items did you put in the cart," independent of current
+    /// availability — the cart subtotal's resolvable-only rule does not
+    /// apply here); `0` when the store is absent (the no-DB / no-store
+    /// degrade). The bag read is cheap + a fresh per-request value under
+    /// true-CGI.
+    fn cart_count(&self) -> usize {
+        match self.store.as_ref() {
+            Some(store) => cart::load_lines(self.req, &store.store_slug)
+                .iter()
+                .map(|l| l.qty as usize)
+                .sum(),
+            None => 0,
+        }
     }
 
     /// The checkout screens' empty-bag arm (spec §3.1: empty cart → back

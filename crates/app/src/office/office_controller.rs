@@ -153,6 +153,7 @@ impl<'a> OfficeEnv<'a> {
             &PageShell::Office,
             OFFICE_THEME,
             self.switcher.clone(),
+            None,
             content,
         )
         .into_string()

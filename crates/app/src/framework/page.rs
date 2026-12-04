@@ -215,6 +215,13 @@ impl PageShell<'_> {
 /// `.header-controls` **before** the language switcher (the office's
 /// store switcher rides the site top bar there; the storefront and the
 /// landing pass `None`).
+///
+/// `header_trailing`: an optional control rendered inside
+/// `.header-controls` **after** the language switcher (the storefront's
+/// "View Cart (N)" chip rides there, myshop-ui 03 — the storefront's new
+/// rightmost control, ahead of the office theme select; the office and
+/// the landing pass `None`).
+#[allow(clippy::too_many_arguments)]
 pub fn render_page(
     lang: Language,
     title: &str,
@@ -222,6 +229,7 @@ pub fn render_page(
     shell: &PageShell<'_>,
     theme: &str,
     header_extra: Option<Pre>,
+    header_trailing: Option<Pre>,
     content: Pre,
 ) -> Pre {
     // One decision point, the two asset refs off it — both builds are
@@ -303,9 +311,11 @@ pub fn render_page(
                     @if let PageShell::Storefront { store_name } = shell {
                         div class="header-title" { (store_name) }
                     }
-                    // Header controls: the extra control (the office store
-                    // switcher) before the language switcher; the office
-                    // light/dark theme select after it.
+                    // Header controls, in order: the extra control (the
+                    // office store switcher) before the language switcher;
+                    // the trailing control (the storefront's View Cart
+                    // chip) after it; the office light/dark theme select
+                    // last.
                     div class="header-controls" {
                         @if let Some(extra) = &header_extra {
                             (extra)
@@ -318,6 +328,13 @@ pub fn render_page(
                            aria-label=(t(lang, "Change language", "เปลี่ยนภาษา")) {
                             i class="fa-solid fa-language" {};
                             (target.cde())
+                        }
+                        // The storefront's trailing control (myshop-ui 03's
+                        // "View Cart (N)" chip), after the language
+                        // switcher and ahead of the office theme select;
+                        // `None` renders nothing (office + landing).
+                        @if let Some(trailing) = &header_trailing {
+                            (trailing)
                         }
                         // The office light/dark theme select (spec §4.6)
                         // — the head IIFE sets its `value` from the
@@ -401,6 +418,7 @@ mod tests {
             None,
             &PageShell::Landing,
             "default",
+            None,
             None,
             fragment(),
         )
@@ -492,6 +510,7 @@ mod tests {
             },
             "altura",
             None,
+            None,
             fragment(),
         )
         .into_string();
@@ -524,6 +543,7 @@ mod tests {
             None,
             &PageShell::Office,
             "default",
+            None,
             None,
             fragment(),
         )
@@ -577,6 +597,7 @@ mod tests {
             &PageShell::Office,
             "default",
             Some(extra.clone()),
+            None,
             fragment(),
         )
         .into_string();
@@ -608,12 +629,78 @@ mod tests {
             &PageShell::Office,
             "default",
             None,
+            None,
             fragment(),
         )
         .into_string();
         assert!(
             !html_none.contains(r#"id="storeSwitch""#),
             "no extra select: {html_none}"
+        );
+    }
+
+    /// The `header_trailing` fragment renders inside `.header-controls`
+    /// **after** the language switcher (the storefront's "View Cart (N)"
+    /// chip, myshop-ui 03 — the storefront's new rightmost control);
+    /// `None` renders nothing.
+    #[test]
+    fn render_page_header_trailing_sits_after_the_lang_switch_in_the_header_controls() {
+        let trailing = html! {
+            a class="cart-chip" href="?m=shop&c=cart&s=altura" {
+                i class="fa-solid fa-cart-shopping" {};
+                "View Cart (0)"
+            }
+        };
+        let html = render_page(
+            Language::En,
+            "Store",
+            None,
+            &PageShell::Storefront {
+                store_name: "Altura Home Goods",
+            },
+            "altura",
+            None,
+            Some(trailing),
+            fragment(),
+        )
+        .into_string();
+        // The trailing control sits inside the `.header-controls` box.
+        let controls_start = html
+            .find(r#"<div class="header-controls">"#)
+            .expect("header-controls open");
+        let controls_end = html[controls_start..]
+            .find("</div>")
+            .expect("header-controls close");
+        let controls = &html[controls_start..controls_start + controls_end];
+        assert!(
+            controls.contains("cart-chip"),
+            "trailing inside controls: {controls}"
+        );
+        // … and it follows the language switcher chip.
+        assert!(
+            controls
+                .find(r#"class="lang-switch""#)
+                .expect("lang-switch")
+                < controls.find("cart-chip").expect("trailing"),
+            "the trailing follows the lang switch: {controls}"
+        );
+        // `None` leaves no trailing control.
+        let html_none = render_page(
+            Language::En,
+            "Store",
+            None,
+            &PageShell::Storefront {
+                store_name: "Altura Home Goods",
+            },
+            "altura",
+            None,
+            None,
+            fragment(),
+        )
+        .into_string();
+        assert!(
+            !html_none.contains("cart-chip"),
+            "no trailing control: {html_none}"
         );
     }
 
@@ -629,6 +716,7 @@ mod tests {
             Some(&s),
             &PageShell::Office,
             "default",
+            None,
             None,
             fragment(),
         )
@@ -672,6 +760,7 @@ mod tests {
             &PageShell::Office,
             "default",
             None,
+            None,
             fragment(),
         )
         .into_string();
@@ -688,6 +777,7 @@ mod tests {
             Some(&s),
             &PageShell::Office,
             "default",
+            None,
             None,
             fragment(),
         )
@@ -712,6 +802,7 @@ mod tests {
             &PageShell::Office,
             "default",
             None,
+            None,
             fragment(),
         )
         .into_string();
@@ -733,6 +824,7 @@ mod tests {
                 store_name: "Pepita Paper & Print",
             },
             "pepita",
+            None,
             None,
             fragment(),
         )

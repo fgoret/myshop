@@ -345,6 +345,17 @@ option{ background-color:var(--card-bg); color:var(--text-muted); }
   border-radius:var(--field-radius); padding:.18rem .45rem; line-height:1.2;
   text-decoration:none; transition:color .15s,border-color .15s; }
 .lang-switch:hover{ color:var(--text-primary); border-color:var(--brand); }
+/* The "View Cart (N)" chip (myshop-ui 03): the storefront's rightmost
+   header control — the .brand / .lang-switch bordered-chip treatment. The
+   fa-cart-shopping mark + the label + the total-quantity count; the count
+   rides the label's muted color (no separate badge / accent). */
+.cart-chip{ display:inline-flex; align-items:center; gap:.35rem; width:auto;
+  font-size:.7rem; font-weight:600; color:var(--text-muted);
+  background:var(--field-bg); border:1px solid var(--border-c);
+  border-radius:var(--field-radius); padding:.18rem .45rem; line-height:1.2;
+  text-decoration:none; transition:color .15s,border-color .15s; }
+.cart-chip:hover{ color:var(--text-primary); border-color:var(--brand); }
+.cart-chip i{ color:var(--brand); }
 .err-inline{ color:var(--status-stop); font-size:.72rem; font-weight:500; }
 
 /* Flash message: maps the spider7 `.banner`/`.banner-*` treatment onto
@@ -418,7 +429,11 @@ a.module-card{ text-decoration:none; cursor:pointer; }
   background:var(--hero-grad); color:#fff; }
 .shop-home .shop-banner h1{ margin:0 0 .25rem; }
 .shop-home .shop-banner p{ margin:0; color:rgba(255,255,255,.85); }
-.shop-banner .shop-currency{ margin-top:.5rem; font-weight:600;
+/* The banner's tagline line (myshop-ui 03, replacing the currency line):
+   a plain muted line matching the business_name p treatment — NOT the
+   old bold .shop-currency treatment (a tagline is descriptive, not a
+   label). The currency still drives prices elsewhere (fmt_price). */
+.shop-banner .shop-tagline{ margin-top:.5rem;
   color:rgba(255,255,255,.85); }
 /* The store home's two-tab bar (ticket myshop-ui 01): "Featured" |
    "All products". Quiet text tabs (the hedgerow "quiet text tabs"
