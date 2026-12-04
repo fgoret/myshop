@@ -88,8 +88,8 @@ source-app brand strings in the repo.
 
 | c / a | Page / action |
 |---|---|
-| `c=home` (default) | Store home: themed banner (store name, logo, description), featured products grid |
-| `c=products` | All products (visible, by sort_order); dynamic-table chunking per ADR-0010 if volume warrants, simple list otherwise |
+| `c=home` (default) | Store home: themed banner (store name, logo, description) + the two-tab bar (myshop-ui 01) — the default (absent / unknown `&tab=`) is the featured products grid; `&tab=all` is the one-shot all-products list |
+| `c=products` | *(retired, myshop-ui 01)* absorbed into the store home's "All products" tab (`c=home&tab=all`) — old URLs 302-forward there. (Was: all products, visible, by sort_order; the simple one-shot list — dynamic-table chunking per ADR-0010 if volume warrants.) |
 | `c=product` + `id` | Product detail: image, name, description, price, add-to-cart |
 | `c=search` + `q` | Search: SQL `LIKE` over name + description within the store, reuses the products view |
 | `c=cart` | Cart view: lines, qty +/-, remove, totals, checkout CTA |
