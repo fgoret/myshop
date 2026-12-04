@@ -7,9 +7,12 @@
 //! store without a settings row) plus the read screens:
 //!
 //! - `c=home` (and the absent/empty-`c` default) — the store banner
-//!   (name, business name, currency) + the featured-products grid;
-//! - `c=products` — all visible products in `sort_order` (the simple
-//!   one-shot list);
+//!   (name, business name, currency) + the two-tab bar (ticket
+//!   myshop-ui 01): the "Featured" first-8 grid (the default) or the
+//!   "All products" one-shot table (`&tab=all`, the retired `c=products`
+//!   surface);
+//! - `c=products` — retired (ticket myshop-ui 01): a 302-forward to
+//!   `c=home&tab=all`;
 //! - `c=search` + `q` — the store-scoped `LIKE` over name + description;
 //! - `c=product` + `id` — the detail (image via the `c=media` route URL
 //!   resolved through `storefront_media`, price in the store's currency,

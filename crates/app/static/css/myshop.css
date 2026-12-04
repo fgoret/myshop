@@ -416,6 +416,19 @@ a.module-card{ text-decoration:none; cursor:pointer; }
 .shop-home .shop-banner p{ margin:0; color:rgba(255,255,255,.85); }
 .shop-banner .shop-currency{ margin-top:.5rem; font-weight:600;
   color:rgba(255,255,255,.85); }
+/* The store home's two-tab bar (ticket myshop-ui 01): "Featured" |
+   "All products". Quiet text tabs (the hedgerow "quiet text tabs"
+   note in the token header); the active tab is accented with the
+   store's theme brand token as an underline (the element-level
+   treatment — not a token). */
+.shop-tabs{ display:flex; gap:.25rem; margin-bottom:1.25rem;
+  border-bottom:1px solid var(--border-c); }
+.shop-tab{ padding:.55rem .75rem; font-size:.8125rem; font-weight:600;
+  color:var(--text-muted); text-decoration:none;
+  border-bottom:2px solid transparent; margin-bottom:-1px;
+  transition:color .15s,border-color .15s; }
+.shop-tab:hover{ color:var(--text-primary); }
+.shop-tab-active{ color:var(--text-primary); border-bottom-color:var(--brand); }
 /* The featured grid's card skin: the launcher-card pattern carrying
    the product image (the `c=media` route URL; the media row's
    width/height). */
@@ -488,8 +501,13 @@ a.module-card{ text-decoration:none; cursor:pointer; }
   font-weight:600; }
 .cart-total{ font-size:1.125rem; font-weight:700;
   font-variant-numeric:tabular-nums; }
-.cart-actions{ margin-top:1rem; }
+.cart-actions{ margin-top:1rem; display:flex; gap:.5rem; align-items:center;
+  justify-content:flex-end; }
 .cart-actions .btn-primary{ width:auto; }
+/* The "Continue shopping" ghost (ticket myshop-ui 01) sits left of the
+   Checkout CTA: the width:auto / inline-flex treatment the other action
+   rows already use (.shop-order-actions, .shop-cart .shop-empty). */
+.cart-actions .btn-ghost{ width:auto; display:inline-flex; }
 
 /* The checkout + order screens (ticket 11, spec §3.1): the `#checkout-
    region` is the ADR-0008 htmx swap target for the `do_place`

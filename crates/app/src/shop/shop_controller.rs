@@ -2,12 +2,15 @@
 //! (myshop-port ticket 08 shell + ticket 09 read surface; spec §3.1).
 //!
 //! - `c=home` (and the absent/empty-`c` default): the store home — the
-//!   themed banner (store name, business name, currency) + the
-//!   featured-products grid (the launcher-card pattern, first 8 of the
-//!   `sort_order` listing — research 01(e)'s Standard-theme home
-//!   skeleton; the empty state when the store has no visible products).
-//! - `c=products`: all visible products in `sort_order` — the simple
-//!   one-shot list (the ticket-09 rendering call, spec §3.1).
+//!   themed banner (store name, business name, currency) + the two-tab
+//!   bar (ticket myshop-ui 01): the `&tab=` param, `"all"` the store's
+//!   full one-shot products table, absent / any other value the
+//!   "Featured" first-8 launcher-card grid (the default — research
+//!   01(e)'s Standard-theme home skeleton; the empty state when the
+//!   store has no visible products, on either tab).
+//! - `c=products`: retired (ticket myshop-ui 01) — a 302-forward to
+//!   `c=home&tab=all` (the catalog now lives on the home's "All
+//!   products" tab; old URLs forward, no "No such screen" 404).
 //! - `c=search` + `q`: the store-scoped `LIKE` over name + description
 //!   (research 01(d) case/diacritic semantics via the schema's
 //!   default-`ci` collation), reusing the products table fragment.
@@ -89,7 +92,12 @@ impl ShopController {
         match req.controller.as_deref() {
             // `c` absent or empty parses to `"home"` — the store home.
             Some("home") | None => home_page(ctx),
-            Some("products") => products_page(ctx),
+            // `c=products` is absorbed into the home's "All products"
+            // tab (ticket myshop-ui 01): old URLs 302-forward to the
+            // catalog tab (no "No such screen" 404).
+            Some("products") => {
+                AppResponse::redirect(views::home_catalog_href(ctx.store.as_ref()), None)
+            }
             Some("search") => search_page(ctx),
             Some("product") => product_page(ctx),
             Some("media") => media_route(ctx),
@@ -161,9 +169,10 @@ impl<'a> ShopEnv<'a> {
         .into_string()
     }
 
-    /// The store's visible listings in `sort_order` (the home +
-    /// `c=products` source); the no-DB / no-store degrade is the empty
-    /// list (the screens' empty state).
+    /// The store's visible listings in `sort_order` (the home's
+    /// "Featured" first-8 grid + "All products" table source); the
+    /// no-DB / no-store degrade is the empty list (the screens' empty
+    /// state).
     fn listings(&mut self) -> Vec<Listing> {
         match (&mut self.db, self.store.as_ref()) {
             (Some(db), Some(store)) => catalog::visible_listings(db, store.id).unwrap_or_default(),
@@ -218,11 +227,12 @@ impl<'a> ShopEnv<'a> {
     }
 
     /// The checkout screens' empty-bag arm (spec §3.1: empty cart → back
-    /// to the store): the 302 to the store-scoped products screen.
-    /// `note` is the caller arm's eprintln diagnostic.
+    /// to the store): the 302 to the store-scoped home screen (the
+    /// "Featured" default — ticket myshop-ui 01). `note` is the caller
+    /// arm's eprintln diagnostic.
     fn empty_bag_back_to_store(&self, note: &str) -> AppResponse {
-        eprintln!("myshop: shop: {note} → the products screen");
-        AppResponse::redirect(views::products_href(self.store.as_ref()), None)
+        eprintln!("myshop: shop: {note} → the store home screen");
+        AppResponse::redirect(views::home_href(self.store.as_ref()), None)
     }
 
     /// The bag's lines resolved against the store catalog (the `c=cart`
@@ -254,23 +264,22 @@ fn positive_id(req: &AppRequest) -> Option<i32> {
 }
 
 /// `c=home` (and the absent-`c` default): the store home (spec §3.1).
+/// The two-tab bar (ticket myshop-ui 01): the `&tab=` param — `"all"`
+/// renders the store's full one-shot products table, absent / any other
+/// value the "Featured" first-8 launcher-card grid (the default).
 fn home_page(mut ctx: ShopEnv) -> AppResponse {
     let lang = ctx.lang();
     let listings = ctx.listings();
+    let active = match ctx.req.params.get("tab").map(|s| s.as_str()) {
+        Some("all") => views::HomeTab::All,
+        _ => views::HomeTab::Featured,
+    };
     // The page title: the resolved store's name, the same localized
     // placeholder the header's context slot degrades to.
     let title = ctx.store_label();
-    AppResponse::html(ctx.render(title, views::home(lang, ctx.store.as_ref(), &listings)))
-}
-
-/// `c=products`: all visible products in `sort_order` (spec §3.1) — the
-/// simple one-shot list at the census volume.
-fn products_page(mut ctx: ShopEnv) -> AppResponse {
-    let lang = ctx.lang();
-    let listings = ctx.listings();
     AppResponse::html(ctx.render(
-        t(lang, "Products", "สินค้า"),
-        views::products(lang, ctx.store.as_ref(), &listings),
+        title,
+        views::home(lang, ctx.store.as_ref(), active, &listings),
     ))
 }
 
@@ -757,8 +766,8 @@ mod tests {
         );
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn("m=shop&c=products"))),
-            200,
-            "products degrade"
+            302,
+            "products → the home's All tab (the 302-forward)"
         );
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn("m=shop&c=search&q=lamp"))),
@@ -792,14 +801,14 @@ mod tests {
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn("m=shop&c=checkout"))),
             302,
-            "checkout: empty cart → the products screen"
+            "checkout: empty cart → the store home"
         );
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn(
                 "m=shop&c=checkout&a=do_place"
             ))),
             302,
-            "do_place: empty cart → the products screen"
+            "do_place: empty cart → the store home"
         );
         assert_eq!(
             status_of(&ShopController::dispatch(&spawn(
@@ -937,20 +946,20 @@ mod tests {
         );
     }
 
-    /// The no-DB `c=products` / `c=search` degrade: the products table
-    /// region with its empty state, the search form wired to the bare
-    /// CGI with the hidden routing fields (the research-03(b) GET-form
-    /// shape).
+    /// The no-DB `c=search` / `c=home&tab=all` degrade (ticket myshop-ui
+    /// 01): the search renders the products table region with its
+    /// "No products found" empty state + the form wired to the bare CGI
+    /// with the hidden routing fields (the research-03(b) GET-form
+    /// shape); the home's "All products" tab with no products degrades to
+    /// the banner + the "Products arrive here" empty state (no tab bar,
+    /// no table — the same shape as the "Featured" default).
     #[test]
-    fn the_no_db_products_and_search_render_the_table_region_and_the_form() {
+    fn the_no_db_search_and_home_all_tab_degrade_the_table_and_the_empty_state() {
         let _no_db = NoDbEnv::new();
-        for (query, marker) in [
-            ("m=shop&c=products", "Products arrive here"),
-            ("m=shop&c=search&q=lamp", "No products found"),
-        ] {
-            let req = AppRequest::from_env(
+        fn spawn(req_query: &str) -> AppRequest {
+            AppRequest::from_env(
                 vec![
-                    ("QUERY_STRING".to_string(), query.to_string()),
+                    ("QUERY_STRING".to_string(), req_query.to_string()),
                     ("HTTP_HOST".to_string(), "myshop".to_string()),
                     (
                         "MYSHOP_DB_NAME".to_string(),
@@ -958,35 +967,24 @@ mod tests {
                     ),
                 ],
                 "",
-            );
-            let resp = ShopController::dispatch(&req);
-            let AppResponse::Html { body, .. } = resp else {
-                panic!("expected the Html arm: {resp:?}");
-            };
-            assert!(
-                body.contains(r#"class="myshop-table""#),
-                "the list-table region: {body}"
-            );
-            assert!(body.contains(marker), "{query} empty state: {body}");
+            )
         }
-        let req = AppRequest::from_env(
-            vec![
-                (
-                    "QUERY_STRING".to_string(),
-                    "m=shop&c=search&q=lamp".to_string(),
-                ),
-                ("HTTP_HOST".to_string(), "myshop".to_string()),
-                (
-                    "MYSHOP_DB_NAME".to_string(),
-                    "myshop-port-test-no-db".to_string(),
-                ),
-            ],
-            "",
-        );
-        let resp = ShopController::dispatch(&req);
+        // `c=search` (no products): the list-table region + the miss
+        // empty state + the search form (the research-03(b) GET shape:
+        // the bare CGI action + the hidden routing fields + the echoed
+        // query).
+        let resp = ShopController::dispatch(&spawn("m=shop&c=search&q=lamp"));
         let AppResponse::Html { body, .. } = resp else {
             panic!("expected the Html arm: {resp:?}");
         };
+        assert!(
+            body.contains(r#"class="myshop-table""#),
+            "the list-table region: {body}"
+        );
+        assert!(
+            body.contains("No products found"),
+            "the search miss empty state: {body}"
+        );
         assert!(
             body.contains(r##"action="myshop.cgi""##),
             "the GET form targets the bare CGI: {body}"
@@ -999,6 +997,20 @@ mod tests {
         assert!(
             body.contains(r#"name="q" type="text" value="lamp""#),
             "the query echoes into the form: {body}"
+        );
+        // `c=home&tab=all` (no products): the banner + the "Products
+        // arrive here" empty state — no tab bar, no table.
+        let resp = ShopController::dispatch(&spawn("m=shop&c=home&tab=all"));
+        let AppResponse::Html { body, .. } = resp else {
+            panic!("expected the Html arm: {resp:?}");
+        };
+        assert!(
+            body.contains("Products arrive here"),
+            "the All tab degrades to the empty state: {body}"
+        );
+        assert!(
+            !body.contains("shop-tabs") && !body.contains("myshop-table"),
+            "no tab bar, no table without products: {body}"
         );
     }
 }

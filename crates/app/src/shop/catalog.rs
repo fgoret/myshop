@@ -121,10 +121,10 @@ pub fn listings_sql(store_id: i32, q: Option<&str>, product_id: Option<i32>) -> 
     sql
 }
 
-/// The store's visible listings in `sort_order` order (the `c=products`
-/// screen; the home featured grid takes the first 8 off this same list —
-/// research 01(e)'s photo-first ordering is identical at the census
-/// volume, where every product carries a photo).
+/// The store's visible listings in `sort_order` order (the home's
+/// "All products" tab; the home featured grid takes the first 8 off this
+/// same list — research 01(e)'s photo-first ordering is identical at the
+/// census volume, where every product carries a photo).
 pub fn visible_listings(db: &mut Database, store_id: i32) -> Result<Vec<Listing>, DbException> {
     fetch(db, store_id, None, None)
 }
