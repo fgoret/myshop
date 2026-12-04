@@ -46,6 +46,17 @@ use crate::shop::format::fmt_price;
 /// slice of the `sort_order` listing).
 pub const FEATURED_COUNT: usize = 8;
 
+/// The store home's two tabs (ticket myshop-ui 01): `Featured` is the
+/// default (the first-8 launcher-card grid), `All` is the store's full
+/// one-shot products table (the retired `c=products` surface, now
+/// `c=home&tab=all`). The controller's `&tab=` param: absent / unknown
+/// → `Featured`, `"all"` → `All`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeTab {
+    Featured,
+    All,
+}
+
 fn currency_of(store: Option<&Store>) -> &str {
     store.map(|s| s.currency.as_str()).unwrap_or("USD")
 }
@@ -57,12 +68,17 @@ pub(crate) fn product_href(product_id: i32, store: Option<&Store>) -> String {
     )
 }
 
-pub(crate) fn products_href(store: Option<&Store>) -> String {
-    format!("?m=shop&c=products{}", s_param(slug_of(store)))
-}
-
 pub(crate) fn home_href(store: Option<&Store>) -> String {
     format!("?m=shop&c=home{}", s_param(slug_of(store)))
+}
+
+/// The home's "All products" tab target (ticket myshop-ui 01): `c=home`
+/// with `&tab=all` — the retired `c=products` screen now lives here (the
+/// 302-forward target and the "Back to products" links). The bare
+/// `home_href` stays the "Featured" default (the tab bar's other arm and
+/// the "Continue shopping" links).
+pub(crate) fn home_catalog_href(store: Option<&Store>) -> String {
+    format!("?m=shop&c=home&tab=all{}", s_param(slug_of(store)))
 }
 
 pub(crate) fn media_href(media_id: i32) -> String {
@@ -131,13 +147,20 @@ fn product_image(l: &Listing) -> Pre {
     }
 }
 
-/// `c=home` (spec §3.1): the themed store banner (name, business name,
-/// currency) + the featured-products grid (the launcher-card pattern;
-/// the source's home skeleton, research 01(e) — the banner stands in
-/// for the source's hero, the first-8 grid for its featured section).
-/// The no-DB / no-catalog degrade: the empty state
-/// ("Products arrive here", research 01(e)).
-pub fn home(lang: Language, store: Option<&Store>, listings: &[Listing]) -> Pre {
+/// `c=home` (spec §3.1, ticket myshop-ui 01): the themed store banner
+/// (name, business name, currency) + the two-tab bar ("Featured" |
+/// "All products", server-side — a full-page request per tab, no htmx /
+/// client JS this ticket). `Featured` (the default — absent / unknown
+/// `&tab=`) is the first-8 launcher-card grid (`FEATURED_COUNT`); the
+/// inner "Featured" `h2` is dropped in favor of the tab bar. `All` is
+/// the store's full one-shot `myshop-table` products list (`sort_order`)
+/// — the fragment the retired `c=products` page rendered, the same
+/// "Products arrive here" empty message as that page / `c=search`. The
+/// tab bar renders only when the store has products; an empty store
+/// shows the banner + the "Products arrive here" empty state (no tab
+/// bar) on either tab. The no-DB / no-catalog degrade: the empty state
+/// (research 01(e)).
+pub fn home(lang: Language, store: Option<&Store>, active: HomeTab, listings: &[Listing]) -> Pre {
     let currency = currency_of(store);
     let name = store
         .map(|s| s.store_name.as_str())
@@ -152,41 +175,46 @@ pub fn home(lang: Language, store: Option<&Store>, listings: &[Listing]) -> Pre 
                     div class="shop-currency" { (s.currency.as_str()) }
                 }
             }
-            @if featured.is_empty() {
+            @if listings.is_empty() {
                 div class="card shop-empty" {
                     (t(lang, "Products arrive here", "สินค้าจะปรากฏที่นี่"))
                 }
             } @else {
-                div class="module-group" {
-                    h2 class="group-title" { (t(lang, "Featured", "สินค้าเด่น")) }
-                    div class="cards" {
-                        @for l in featured {
-                            a class="card module-card"
-                               href=(maud::PreEscaped(product_href(l.product_id, store))) {
-                                (product_image(l))
-                                div class="module-label" { (l.name.clone()) }
-                                div class="shop-card-price" { (fmt_price(l.price, currency)) }
+                div class="shop-tabs" {
+                    a class=(if active == HomeTab::Featured { "shop-tab shop-tab-active" } else { "shop-tab" })
+                       href=(maud::PreEscaped(home_href(store))) {
+                        (t(lang, "Featured", "สินค้าเด่น"))
+                    }
+                    a class=(if active == HomeTab::All { "shop-tab shop-tab-active" } else { "shop-tab" })
+                       href=(maud::PreEscaped(home_catalog_href(store))) {
+                        (t(lang, "All products", "สินค้าทั้งหมด"))
+                    }
+                }
+                @match active {
+                    HomeTab::Featured => {
+                        div class="module-group" {
+                            div class="cards" {
+                                @for l in featured {
+                                    a class="card module-card"
+                                       href=(maud::PreEscaped(product_href(l.product_id, store))) {
+                                        (product_image(l))
+                                        div class="module-label" { (l.name.clone()) }
+                                        div class="shop-card-price" { (fmt_price(l.price, currency)) }
+                                    }
+                                }
                             }
                         }
                     }
+                    HomeTab::All => {
+                        (product_table(
+                            lang,
+                            store,
+                            listings,
+                            t(lang, "Products arrive here", "สินค้าจะปรากฏที่นี่"),
+                        ))
+                    }
                 }
             }
-        }
-    }
-}
-
-/// `c=products` (spec §3.1): all visible products in `sort_order` — the
-/// simple one-shot list (the census volume is under the ADR-0010 chunk
-/// size; the ticket-09 call, documented in the ticket's Answer).
-pub fn products(lang: Language, store: Option<&Store>, listings: &[Listing]) -> Pre {
-    html! {
-        div class="shop-products" {
-            (product_table(
-                lang,
-                store,
-                listings,
-                t(lang, "Products arrive here", "สินค้าจะปรากฏที่นี่"),
-            ))
         }
     }
 }
@@ -246,7 +274,7 @@ pub fn product_detail(lang: Language, store: Option<&Store>, l: &Listing) -> Pre
                         i class="fa-solid fa-cart-plus" {};
                         (t(lang, "Add to cart", "เพิ่มลงตะกร้า"))
                     }
-                    a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
+                    a class="btn-ghost" href=(maud::PreEscaped(home_catalog_href(store))) {
                         (t(lang, "Back to products", "กลับหน้าสินค้าทั้งหมด"))
                     }
                 }
@@ -316,6 +344,9 @@ pub fn cart_region(
                         }
                     }
                     div class="cart-actions" {
+                        a class="btn-ghost" href=(maud::PreEscaped(home_href(store))) {
+                            (t(lang, "Continue shopping", "เลือกซื้อต่อ"))
+                        }
                         a class="btn-primary" href=(maud::PreEscaped(checkout_href(store))) {
                             i class="fa-solid fa-lock" {};
                             (t(lang, "Checkout", "ชำระเงิน"))
@@ -333,7 +364,7 @@ fn cart_empty(lang: Language, store: Option<&Store>) -> Pre {
     html! {
         div class="card shop-empty" {
             p { (t(lang, "Your cart is empty", "ตะกร้าของคุณว่างเปล่า")) }
-            a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
+            a class="btn-ghost" href=(maud::PreEscaped(home_href(store))) {
                 (t(lang, "Continue shopping", "เลือกซื้อต่อ"))
             }
         }
@@ -680,7 +711,7 @@ pub fn order(lang: Language, store: Option<&Store>, o: &Order, items: &[OrderIte
                 }
             }
             div class="shop-order-actions" {
-                a class="btn-ghost" href=(maud::PreEscaped(products_href(store))) {
+                a class="btn-ghost" href=(maud::PreEscaped(home_href(store))) {
                     (t(lang, "Continue shopping", "เลือกซื้อต่อ"))
                 }
             }
@@ -693,7 +724,7 @@ pub fn order(lang: Language, store: Option<&Store>, o: &Order, items: &[OrderIte
 pub fn order_missing(lang: Language, store: Option<&Store>) -> Pre {
     not_found(
         t(lang, "Order not found.", "ไม่พบคำสั่งซื้อ."),
-        &products_href(store),
+        &home_href(store),
         t(lang, "Continue shopping", "เลือกซื้อต่อ"),
     )
 }
@@ -717,7 +748,7 @@ fn not_found(msg: &str, back_href: &str, back: &str) -> Pre {
 pub fn product_missing(lang: Language, store: Option<&Store>) -> Pre {
     not_found(
         t(lang, "No such product.", "ไม่พบสินค้านี้."),
-        &products_href(store),
+        &home_catalog_href(store),
         t(lang, "Back to products", "กลับหน้าสินค้าทั้งหมด"),
     )
 }
