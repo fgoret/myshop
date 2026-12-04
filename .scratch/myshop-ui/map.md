@@ -20,6 +20,7 @@ surface that effort shipped. One ticket at a time; scope grows as needed.
   `cargo fmt --all -- --check` + `cargo clippy --all-targets -- -D warnings`
   + `cargo test --workspace`.
 - **Ticket numbers** start at 01 in this effort.
+- **In progress**: [03 — Header "View Cart (N)" chip + home banner tagline replaces currency](issues/03-view-cart-chip.md) — the storefront header gains a `fa-cart-shopping` "View Cart (N)" chip (total item count incl. delisted lines, → `?m=shop&c=cart&s=<slug>`) after the language switcher, on every storefront screen; the home banner's currency line is replaced by the store's tagline (the currency still drives prices).
 
 ## Decisions so far
 
