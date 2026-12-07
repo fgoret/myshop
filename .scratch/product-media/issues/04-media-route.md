@@ -1,7 +1,7 @@
 # 04 — Disk-first c=media route with generated fallback
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 
 ## Question
@@ -43,6 +43,50 @@ time; Q9).
 
 ## Answer
 
-(to be filled by `/implement`)
+Implemented in `crates/app/src/shop/shop_controller.rs` (commit `5eef5ba`),
+with the acceptance spawn pins in `crates/app/tests/cgi_harness.rs`
+(commit `df04227`).
+
+- **The route**: `media_route` is disk-first — the row's file resolves via
+  ticket 02's `media_file_path(ctx.req.media_root, &row.storage_key)`; when
+  it reads back → `AppResponse::binary(media.mime_type, <file bytes>)`.
+  Absent / unresolvable root / malformed key →
+  `product_image_bytes(&row.storage_key)` exactly as before. Unknown `id` →
+  the binary 404, unchanged. The route still ignores `deleted_at` (product
+  deletion keeps the file; pinned URLs keep serving). Any read failure
+  degrades to the generated placeholder — the route never 500s on a media
+  read.
+- **No view changes** anywhere (every surface already addresses the route;
+  the `<img>` width/height still come from the row); **no census/deploy
+  changes** (the seed writes no files — the generated-bytes checks stay
+  valid).
+- **Pins** (every new act pins `MYSHOP_MEDIA_DIR` to a throwaway dir via
+  the new `media_dir` helper): (a) a file at the census row 1's path
+  (`<tmp>/altura/product-00.png`, distinct bytes) → the route serves those
+  bytes (sha256-diffed against the file, not the generated image) under the
+  row's `mime_type`; (b) the existing
+  `the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows` stays
+  green untouched; (c) a malformed `storage_key` row (direct DB insert,
+  deleted right after the request) → the generated fallback, no crash;
+  (d) a soft-deleted media row with a file present → the route keeps
+  serving the disk bytes.
+
+Gates green: `fmt --check`, `clippy --all-targets -D warnings`,
+`test --workspace`.
 
 ## Comments
+
+- Pin (b) needed no edit: the spawn's cleared environment carries no `HOME`
+  and no `MYSHOP_MEDIA_DIR`, so `media_root` is `None` and the route takes
+  the generated fallback — hermetic without the new pin. Every new act pins
+  `MYSHOP_MEDIA_DIR` per spec §2.7.
+- Pin (d)'s shape: product deletion in this codebase hard-deletes the
+  `products` / `store_products` rows and soft-deletes the media row
+  (`office::products::delete`), so "a deleted product's media row" is
+  reproduced exactly as a media row carrying `deleted_at` — no product row
+  needed, and no census row is touched (the throwaway rows insert + delete
+  around the request).
+- `request.rs`'s `#[allow(dead_code)]` markers on `media_root` /
+  `media_file_path` now have their ticket-04 consumer; ticket 03 removes
+  the markers in parallel — this ticket does not touch `request.rs`, so
+  the two merge additively.
