@@ -33,7 +33,10 @@ office); the disk-vs-blob decision is recorded in
 
 - [01 — Crop-to-fill 640×480 resize helper](issues/01-crop-to-fill-helper.md): uploads
   normalize to the placeholder's exact box — center-crop-to-fill, exact 640×480 PNG out
-  (Q3b).
+  (Q3b). Shipped as `image_utils::resize_to_fill` (decode → `crop_imm` centre crop →
+  `resize_exact` with the `Triangle` filter → PNG; `DbException` errors; no format gate
+  or size cap — ticket 03 owns those); unit pins for the exact box (landscape /
+  portrait / exact-4:3), the centre crop, and determinism; gates green.
 - [02 — Media root resolution](issues/02-media-root.md): `MYSHOP_MEDIA_DIR` →
   `$HOME/myshop/media` → unresolvable; a picture's path = `<root>/<slug>/<file>` taken
   from the row's `storage_key`; a malformed key degrades to the generated placeholder
