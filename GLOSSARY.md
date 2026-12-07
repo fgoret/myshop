@@ -33,6 +33,14 @@ _Avoid_: fallback store
 The demo dataset `MockMyshop` generates (stores, products with images, orders); the single source of test data (spider7 ADR-0011).
 _Avoid_: fixtures, seed data
 
+**Product picture**:
+The picture a store owner uploads for a product; it stands in place of the placeholder image wherever the product is shown. A product has at most one — uploading a new one replaces the old.
+_Avoid_: image, photo, thumbnail
+
+**Placeholder image**:
+The stand-in image shown for a product that doesn't have its own picture.
+_Avoid_: default image, fallback image, generated image
+
 **MyShop**:
 This port's product brand, replacing every upstream trace (wordmark, copy, og:site_name, health payload).
 _Avoid_: upstream, My Store
