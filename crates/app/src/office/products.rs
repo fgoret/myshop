@@ -311,6 +311,20 @@ pub(crate) fn write_picture_file(path: &Path, bytes: &[u8]) -> Result<(), DbExce
     Ok(())
 }
 
+/// The rollback unlink (product-media ticket 03's write order): a
+/// written picture file whose transaction then failed goes — the pins
+/// and the disk never disagree. `None` (no upload, or nothing written
+/// yet) unlinks nothing; the caller's write order supplies the path
+/// (the create arm's is known only inside its transaction, the edit
+/// arm's caller writes the file before it). Best-effort — the unlink's
+/// own failure is not an error worth surfacing; the caller flashes the
+/// save failure regardless.
+pub(crate) fn unlink_written_picture(path: Option<PathBuf>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// The existing product's picture file path (product-media ticket 03's
 /// update arm): the product's `storefront-media:<id>` reference → the
 /// media row's `storage_key` → [`media_file_path`] under `media_root`
@@ -450,9 +464,7 @@ pub fn create(
     if result.is_err() {
         // The transaction failed: the written picture file goes — the
         // pins and the disk never disagree.
-        if let Some(path) = written {
-            let _ = std::fs::remove_file(path);
-        }
+        unlink_written_picture(written);
     }
     result
 }

@@ -701,9 +701,7 @@ fn save_product(mut ctx: OfficeEnv) -> AppResponse {
                             }) {
                                 Ok(()) => Ok(t(lang, "Product saved.", "บันทึกสินค้าแล้ว").to_string()),
                                 Err(e) => {
-                                    if let Some(path) = written {
-                                        let _ = std::fs::remove_file(path);
-                                    }
+                                    products::unlink_written_picture(written);
                                     eprintln!(
                                         "myshop: office: the product update failed: {}",
                                         e.msg
