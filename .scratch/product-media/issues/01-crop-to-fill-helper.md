@@ -1,7 +1,7 @@
 # 01 — Crop-to-fill 640×480 resize helper
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 
 ## Question
 
