@@ -51,6 +51,7 @@
 //! (`core::models::shop::price`) stays the checkout's concern.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use common::database::connection::Database;
@@ -66,6 +67,7 @@ use core::models::shop::storefront_media::{storefront_media_table, StorefrontMed
 use rust_decimal::Decimal;
 
 use crate::framework::i18n::t;
+use crate::framework::request::media_file_path;
 
 /// The resolved prefix length of the `products.image` reference
 /// (`"storefront-media:"` is 17 characters) — the catalog seam's join
@@ -204,12 +206,18 @@ pub struct ProductValues {
     pub price: String,
     pub is_visible: bool,
     pub sort_order: i32,
+    /// The product's current picture's media id — the edit form's
+    /// thumbnail source (product-media ticket 03), resolved from the
+    /// product's `storefront-media:` reference by [`ProductValues::of`].
+    /// Not a form field: the form screen's render context; `None` on
+    /// the create arm + the POSTed-values re-prefill.
+    pub media_id: Option<i32>,
 }
 
 impl ProductValues {
     /// The edit prefill: the product's current fields (the major price
     /// as its two-decimal text) + the listing's current visibility /
-    /// order.
+    /// order + the current picture's media id (ticket 03's thumbnail).
     pub fn of(product: &Product, listing: &StoreProduct) -> Self {
         Self {
             name: product.name.clone().unwrap_or_default(),
@@ -217,6 +225,7 @@ impl ProductValues {
             price: product.price.map(|d| d.to_string()).unwrap_or_default(),
             is_visible: listing.is_visible,
             sort_order: listing.sort_order,
+            media_id: product.image.as_deref().and_then(image_reference_id),
         }
     }
 }
@@ -260,20 +269,98 @@ pub fn validate(lang: Language, v: &ProductValues) -> Vec<String> {
     errors
 }
 
+/// The validated + normalized picture upload (product-media ticket 03,
+/// spec §2.3): the stored file's bytes — the center-crop-to-fill 640×480
+/// PNG re-encode the controller's validation produced — the client's
+/// file name (the media row's `original_name` pin), and the media root
+/// the file lands under (ticket 02's resolution; the controller's
+/// validation rejected an upload without a resolvable root, so the
+/// field is always present).
+pub struct PictureUpload {
+    /// The stored file's bytes — the row's `sha256` / `byte_size` pins'
+    /// source (the file on disk is the authoritative copy).
+    pub bytes: Vec<u8>,
+    /// The client's file name (the `original_name` pin).
+    pub original_name: String,
+    /// The media root the picture file lands under — the
+    /// `<root>/<slug>/<file>` join's root (ticket 02).
+    pub media_root: String,
+}
+
+/// The picture file's write (product-media ticket 03's write order,
+/// both arms): the slug directory is created on first write
+/// (`create_dir_all`), the resized bytes land at `path`. A failed
+/// write removes any partial file — the pins and the disk never
+/// disagree.
+pub(crate) fn write_picture_file(path: &Path, bytes: &[u8]) -> Result<(), DbException> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| {
+            DbException::new(format!(
+                "the media directory {} could not be created: {e}",
+                dir.display()
+            ))
+        })?;
+    }
+    std::fs::write(path, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        DbException::new(format!(
+            "the picture file {} could not be written: {e}",
+            path.display()
+        ))
+    })?;
+    Ok(())
+}
+
+/// The existing product's picture file path (product-media ticket 03's
+/// update arm): the product's `storefront-media:<id>` reference → the
+/// media row's `storage_key` → [`media_file_path`] under `media_root`
+/// (both storage-key shapes resolve — the census's `product-NN.png` and
+/// the office's `office-<id>.png`; a census-seeded product receives its
+/// picture at its own key's path). `Ok(None)` when the product carries
+/// no media reference, the row is missing, or the key is malformed —
+/// the caller's generic form-error arm (no resolvable file, no pin
+/// update: the pins and the disk never disagree).
+pub fn upload_picture_path(
+    db: &mut Database,
+    product: &Product,
+    media_root: &str,
+) -> Result<Option<PathBuf>, DbException> {
+    let Some(media_id) = product.image.as_deref().and_then(image_reference_id) else {
+        return Ok(None);
+    };
+    let Some(media) = StorefrontMedia::find(db, media_id, &HashSet::new())? else {
+        return Ok(None);
+    };
+    Ok(media_file_path(media_root, &media.storage_key))
+}
+
 /// The create write (spec §3.2 + §5: the office writes `products`,
 /// `store_products`, `storefront_media`): one transaction across the
 /// product row → the placeholder media row → the `products.image`
 /// reference write-back → the listing row. Returns the fresh
 /// `store_products` row id (the screen's flash-copy source is the
 /// caller's; the id is the pin's address).
+///
+/// `upload` (product-media ticket 03): the validated picture — the
+/// placeholder media row becomes the uploaded-bytes row (the same row
+/// shape, the uploaded pins) and the picture file lands at the key's
+/// path under the upload's media root. The product id is fresh, so the
+/// key — and the file's path — is only known inside the transaction;
+/// a failed transaction unlinks the written file (the pins and the
+/// disk never disagree).
 pub fn create(
     db: &mut Database,
     store: &Store,
     v: &ProductValues,
     price: Decimal,
     now: NaiveDateTime,
+    upload: Option<&PictureUpload>,
 ) -> Result<i32, DbException> {
-    db.transaction(|db| {
+    // The written picture file's path (ticket 03): the transaction's
+    // failure unlinks it — a rolled-back transaction never leaves the
+    // file behind.
+    let mut written: Option<PathBuf> = None;
+    let result = db.transaction(|db| {
         let mut p = Product {
             name: Some(v.name.clone()),
             description: v.description.clone(),
@@ -288,27 +375,46 @@ pub fn create(
         };
         product_table().create(db, &mut p)?;
 
-        // The placeholder media row — the core generator's bytes are a
-        // pure function of the storage key (the census pins the same
-        // seam), so the row's pins carry the authoritative
-        // `sha256` / `byte_size` / dimensions.
+        // The media row — the placeholder's pins without a picture,
+        // the uploaded bytes' pins with one (ticket 03: the same row
+        // shape, the uploaded pins). The placeholder's bytes are
+        // re-derived on demand from the storage key by the core
+        // generator (the census pins the same seam), so the pins stay
+        // authoritative either way.
         let storage_key = office_storage_key(&store.store_slug, p.id);
-        let bytes = product_image_bytes(&storage_key);
         let mut media = StorefrontMedia {
             store_id: store.id,
             slot: SLOT_PRODUCT.into(),
             storage_key: storage_key.clone(),
             original_name: office_original_name(p.id),
             mime_type: PNG_MIME.into(),
-            byte_size: bytes.len() as i32,
+            byte_size: 0,
             width: PNG_WIDTH as i32,
             height: PNG_HEIGHT as i32,
-            sha256: sha256_hex(&bytes),
+            sha256: String::new(),
             alt_text: v.name.clone(),
             created_at: now,
             updated_at: now,
             ..StorefrontMedia::default()
         };
+        if let Some(upload) = upload {
+            // The upload's file write (ticket 03's write order): the
+            // resized bytes land at the key's path under the media
+            // root (the slug directory created on first write).
+            let path =
+                media_file_path(upload.media_root.as_str(), &storage_key).ok_or_else(|| {
+                    DbException::new("the office storage key does not resolve to a picture file")
+                })?;
+            write_picture_file(&path, &upload.bytes)?;
+            written = Some(path);
+            media.byte_size = upload.bytes.len() as i32;
+            media.sha256 = sha256_hex(&upload.bytes);
+            media.original_name = upload.original_name.clone();
+        } else {
+            let bytes = product_image_bytes(&storage_key);
+            media.byte_size = bytes.len() as i32;
+            media.sha256 = sha256_hex(&bytes);
+        }
         storefront_media_table().create(db, &mut media)?;
 
         // The product's image reference points at the fresh media row
@@ -340,7 +446,15 @@ pub fn create(
         }
         store_product_table().create(db, &mut sp)?;
         Ok(sp.id)
-    })
+    });
+    if result.is_err() {
+        // The transaction failed: the written picture file goes — the
+        // pins and the disk never disagree.
+        if let Some(path) = written {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    result
 }
 
 /// The update write (spec §3.2: on update, write the product + listing
@@ -348,6 +462,14 @@ pub fn create(
 /// `description` / `price`) and the listing row (`is_visible` /
 /// `sort_order` + the seo denormalizations). The product's media row
 /// stands untouched.
+///
+/// `upload` (product-media ticket 03): the validated picture — the
+/// media row's pins update to the stored bytes (`sha256` / `byte_size` /
+/// the 640×480 dimensions / `image/png` / the client's file name;
+/// `alt_text` stays the product name, the `storage_key` unchanged).
+/// The caller writes the picture file before the transaction (ticket
+/// 03's write order); a failed transaction is the caller's to unlink —
+/// the pins and the disk never disagree.
 pub fn update(
     db: &mut Database,
     listing: &StoreProduct,
@@ -355,6 +477,7 @@ pub fn update(
     v: &ProductValues,
     price: Decimal,
     now: NaiveDateTime,
+    upload: Option<&PictureUpload>,
 ) -> Result<(), DbException> {
     db.transaction(|db| {
         product.name = Some(v.name.clone());
@@ -376,6 +499,29 @@ pub fn update(
             )));
         }
         store_product_table().update(db, &mut sp)?;
+
+        // The media row's pins (ticket 03): the uploaded bytes' pins —
+        // the file the caller wrote stands at the row's `storage_key`
+        // (unchanged). An upload without a resolvable media row is a
+        // write error (the caller unlinks the file).
+        if let Some(upload) = upload {
+            let media_id = product
+                .image
+                .as_deref()
+                .and_then(image_reference_id)
+                .ok_or_else(|| DbException::new("the product carries no media reference"))?;
+            let mut media = StorefrontMedia::find(db, media_id, &HashSet::new())?
+                .ok_or_else(|| DbException::new("the media reference points at a missing row"))?;
+            media.byte_size = upload.bytes.len() as i32;
+            media.sha256 = sha256_hex(&upload.bytes);
+            media.width = PNG_WIDTH as i32;
+            media.height = PNG_HEIGHT as i32;
+            media.mime_type = PNG_MIME.into();
+            media.original_name = upload.original_name.clone();
+            media.alt_text = v.name.clone();
+            media.updated_at = now;
+            storefront_media_table().update(db, &mut media)?;
+        }
         Ok(())
     })
 }
@@ -550,6 +696,9 @@ mod tests {
                 price: "150.00".into(),
                 is_visible: true,
                 sort_order: 9,
+                // The ticket-03 thumbnail source: the product's
+                // `storefront-media:` reference resolves the media id.
+                media_id: Some(7),
             }
         );
         // The absent price / NULL name arms.
@@ -563,6 +712,11 @@ mod tests {
             ProductValues::of(&bare, &listing).price,
             "",
             "an absent price prefills empty"
+        );
+        assert_eq!(
+            ProductValues::of(&bare, &listing).media_id,
+            None,
+            "a product without an image reference prefills no thumbnail"
         );
     }
 

@@ -61,9 +61,15 @@
 //! [`crate::shop::cart::save_flash`] (the app's one-shot framework
 //! flash seam, ticket 10).
 
+use std::path::PathBuf;
+
 use chrono::Utc;
 use common::database::connection::Database;
 use common::framework::language::Language;
+use common::misc::image_utils::resize_to_fill;
+use common::misc::{ContentType, DbException};
+use core::models::shop::product::image_reference_id;
+use core::models::shop::product_image::{PNG_HEIGHT, PNG_WIDTH};
 use core::models::shop::store::Store;
 use maud::html;
 use rust_decimal::Decimal;
@@ -509,6 +515,78 @@ fn product_form_screen(mut ctx: OfficeEnv) -> AppResponse {
     ))
 }
 
+/// The upload picture's size cap (product-media ticket 03, spec §2.3:
+/// ≤ 10 MB per picture — the validation's form-error arm).
+const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
+
+/// The office product form's picture field name (the file input's
+/// `name` — the multipart file part's key in [`AppRequest::files`]).
+const PICTURE_FIELD: &str = "picture";
+
+/// The picture upload's validation + normalization (product-media
+/// ticket 03, spec §2.3): the `picture` file part from `req.files` →
+/// the crop-to-fill 640×480 PNG bytes + the client's file name + the
+/// resolved media root ([`products::PictureUpload`]).
+///
+/// - An absent part or an empty file part (the form submitted without
+///   choosing a file) is "no picture" → `Ok(None)`: the create keeps
+///   its placeholder, the edit's media row stands untouched.
+/// - Each failure is a form error (`Err` — the flash's joined error
+///   list's member, EN/TH via [`t`]): PNG only by content detection
+///   (the magic bytes — not the file name, not the part's declared
+///   type), ≤ [`MAX_PICTURE_BYTES`], decodable / resizable (ticket
+///   01's helper's error), the media root resolvable (ticket 02's
+///   resolution). Nothing is written on failure.
+fn picture_upload(
+    req: &AppRequest,
+    lang: Language,
+) -> Result<Option<products::PictureUpload>, String> {
+    let Some(part) = req.files.get(PICTURE_FIELD) else {
+        return Ok(None);
+    };
+    let bytes = part.content();
+    if bytes.is_empty() {
+        // The empty file part: "no picture".
+        return Ok(None);
+    }
+    if ContentType::detect(bytes) != Some(ContentType::Png) {
+        return Err(t(lang, "Picture must be a PNG image.", "รูปภาพต้องเป็นไฟล์ PNG").to_string());
+    }
+    if bytes.len() > MAX_PICTURE_BYTES {
+        return Err(t(
+            lang,
+            "Picture must be 10 MB or smaller.",
+            "รูปภาพต้องไม่เกิน 10 MB",
+        )
+        .to_string());
+    }
+    let Some(media_root) = req.media_root.clone() else {
+        return Err(t(
+            lang,
+            "Picture storage is not configured.",
+            "การเก็บรูปภาพยังไม่ได้รับการตั้งค่า",
+        )
+        .to_string());
+    };
+    let resized = resize_to_fill(bytes, PNG_WIDTH, PNG_HEIGHT).map_err(|e| {
+        eprintln!(
+            "myshop: office: the picture upload could not be resized: {}",
+            e.msg
+        );
+        t(
+            lang,
+            "Picture could not be read as an image.",
+            "ไม่สามารถอ่านรูปภาพได้",
+        )
+        .to_string()
+    })?;
+    Ok(Some(products::PictureUpload {
+        bytes: resized,
+        original_name: part.file_name().to_string(),
+        media_root,
+    }))
+}
+
 /// `c=products` + `a=do_save` (spec §3.2): the validated create /
 /// update — `name` / `description` / `price` (major units) /
 /// `is_visible` (the checkbox's presence) / `sort_order`. The `id`
@@ -521,9 +599,17 @@ fn product_form_screen(mut ctx: OfficeEnv) -> AppResponse {
 /// writing. Errors flash joined in field order (the ticket-12 wire);
 /// the htmx failure re-render is the `#product-region` fragment with
 /// the re-prefilled POSTed values.
+///
+/// The picture upload (product-media ticket 03, spec §2.3): the
+/// `picture` file part validates + normalizes via [`picture_upload`]
+/// (each failure joins the form's error list); an empty file part is
+/// "no picture". The write order keeps the pins and the disk from
+/// disagreeing: the create's file lands inside the transaction (the
+/// product id is fresh); the edit's file lands before the transaction
+/// and a failed transaction unlinks it.
 fn save_product(mut ctx: OfficeEnv) -> AppResponse {
     let lang = ctx.lang();
-    let values = products::ProductValues {
+    let mut values = products::ProductValues {
         name: ctx.param("name"),
         description: ctx.param("description"),
         price: ctx.param("price"),
@@ -532,6 +618,10 @@ fn save_product(mut ctx: OfficeEnv) -> AppResponse {
         // unchecked-absent convention).
         is_visible: ctx.req.params.contains_key("is_visible"),
         sort_order: products::parse_sort_order(&ctx.param("sort_order")),
+        // The POSTed values carry no thumbnail source (the create
+        // arm's shape); the failure re-render resolves the edit arm's
+        // current picture's media id below.
+        media_id: None,
     };
     let id = office_positive_id(ctx.req);
     let target = views::products_list_href(ctx.store.as_ref());
@@ -539,26 +629,81 @@ fn save_product(mut ctx: OfficeEnv) -> AppResponse {
 
     let outcome = match (&mut ctx.db, ctx.store.as_ref()) {
         (Some(db), Some(store)) => {
-            let errors = products::validate(lang, &values);
-            if errors.is_empty() {
+            let mut errors = products::validate(lang, &values);
+            // The picture upload's validation (ticket 03): only when
+            // the fields pass (a field failure flashes alone — nothing
+            // is written either way); each upload failure joins the
+            // form's error list.
+            let upload = if errors.is_empty() {
+                match picture_upload(ctx.req, lang) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        errors.push(e);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if !errors.is_empty() {
+                Err(errors.join(" "))
+            } else {
                 let price = values
                     .price
                     .parse::<Decimal>()
                     .expect("validate passed the price arms");
                 match id {
-                    None => match products::create(db, store, &values, price, now) {
-                        Ok(_) => Ok(t(lang, "Product created.", "สร้างสินค้าแล้ว").to_string()),
-                        Err(e) => {
-                            eprintln!("myshop: office: the product create failed: {}", e.msg);
-                            Err(t(lang, "Product could not be saved.", "ไม่สามารถบันทึกสินค้าได้")
-                                .to_string())
+                    None => {
+                        match products::create(db, store, &values, price, now, upload.as_ref()) {
+                            Ok(_) => Ok(t(lang, "Product created.", "สร้างสินค้าแล้ว").to_string()),
+                            Err(e) => {
+                                eprintln!("myshop: office: the product create failed: {}", e.msg);
+                                Err(t(lang, "Product could not be saved.", "ไม่สามารถบันทึกสินค้าได้")
+                                    .to_string())
+                            }
                         }
-                    },
+                    }
                     Some(id) => match products::find_listing(db, store.id, id) {
                         Ok(Some((sp, mut p))) => {
-                            match products::update(db, &sp, &mut p, &values, price, now) {
+                            // The upload's file write precedes the
+                            // transaction (ticket 03's write order):
+                            // the resized bytes land at the media row's
+                            // `storage_key`'s path under the media root.
+                            // A failed write or transaction unlinks the
+                            // written file — the pins and the disk never
+                            // disagree.
+                            let mut written: Option<PathBuf> = None;
+                            let write = match upload.as_ref() {
+                                None => Ok(()),
+                                Some(u) => {
+                                    match products::upload_picture_path(db, &p, &u.media_root) {
+                                        Ok(Some(path)) => {
+                                            products::write_picture_file(&path, &u.bytes)
+                                                .map(|()| written = Some(path))
+                                        }
+                                        Ok(None) => Err(DbException::new(
+                                            "the product's media row or storage key does not resolve to a picture file",
+                                        )),
+                                        Err(e) => Err(e),
+                                    }
+                                }
+                            };
+                            match write.and_then(|()| {
+                                products::update(
+                                    db,
+                                    &sp,
+                                    &mut p,
+                                    &values,
+                                    price,
+                                    now,
+                                    upload.as_ref(),
+                                )
+                            }) {
                                 Ok(()) => Ok(t(lang, "Product saved.", "บันทึกสินค้าแล้ว").to_string()),
                                 Err(e) => {
+                                    if let Some(path) = written {
+                                        let _ = std::fs::remove_file(path);
+                                    }
                                     eprintln!(
                                         "myshop: office: the product update failed: {}",
                                         e.msg
@@ -583,8 +728,6 @@ fn save_product(mut ctx: OfficeEnv) -> AppResponse {
                         }
                     },
                 }
-            } else {
-                Err(errors.join(" "))
             }
         }
         // `(Some, None)`: the DB stands but the store didn't resolve —
@@ -597,11 +740,24 @@ fn save_product(mut ctx: OfficeEnv) -> AppResponse {
 
     match outcome {
         Ok(flash) => ctx.success(&flash, target),
-        Err(flash) => ctx.failure(
-            &flash,
-            target,
-            views::product_form_region(lang, ctx.store.as_ref(), Some(&flash), id, &values),
-        ),
+        Err(flash) => {
+            // The edit arm's re-render carries the current picture's
+            // thumbnail (the product's media reference — the create
+            // arm + the unreadable row degrade to none, the ticket-13
+            // failure wire's shape).
+            if let Some(id) = id {
+                if let (Some(db), Some(store)) = (ctx.db.as_mut(), ctx.store.as_ref()) {
+                    if let Ok(Some((_, p))) = products::find_listing(db, store.id, id) {
+                        values.media_id = p.image.as_deref().and_then(image_reference_id);
+                    }
+                }
+            }
+            ctx.failure(
+                &flash,
+                target,
+                views::product_form_region(lang, ctx.store.as_ref(), Some(&flash), id, &values),
+            )
+        }
     }
 }
 
