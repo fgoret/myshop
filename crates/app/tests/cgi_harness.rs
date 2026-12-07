@@ -55,6 +55,18 @@ fn spawn_cgi(query: Option<&str>, extra_env: &[(&str, &str)]) -> std::process::O
         .expect("spawn the built myshop binary")
 }
 
+/// One throwaway temp dir for a harness act (unique per prefix + tag +
+/// pid; RUST_TEST_THREADS=1 keeps the parallel suites from sharing it):
+/// any stale dir at the path is removed, the fresh dir created. Every
+/// env-dir pin (`MYSHOP_MEDIA_DIR`, `MYSHOP_SESSIONS_DIR`) builds its
+/// dir here — hermetic against the developer's real `$HOME`.
+fn throwaway_dir(prefix: &str, tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("myshop_{prefix}_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 /// Ticket 05 acceptance: a request with no `m`/`c`/`a` (no `QUERY_STRING`
 /// at all) takes the parse-time `"home"` default and renders the 200
 /// landing page (spec §3.2 "Framework defaults").
@@ -1158,14 +1170,14 @@ fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
 // no root at all). Graceful skip when the socket is down.
 // ---------------------------------------------------------------------------
 
-/// A throwaway media root for one test (unique per name + pid;
+/// A throwaway media root for one harness act (unique per name + pid;
 /// `RUST_TEST_THREADS=1` keeps the parallel suites from sharing it) —
+/// the `MYSHOP_MEDIA_DIR` target ticket 04's route pins and ticket
+/// 03's upload acts both pin (hermetic against the developer's real
+/// `$HOME`, the ticket-03 harness contract); built on [`throwaway_dir`],
 /// the `MYSHOP_MEDIA_DIR` twin of [`cart_sessions_dir`].
 fn media_dir(tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("myshop_media_{tag}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.to_str().unwrap().to_string()
+    throwaway_dir("media", tag).to_str().unwrap().to_string()
 }
 
 /// Product-media ticket 04 pin (spec §2.4): a picture file placed at
@@ -1392,12 +1404,10 @@ fn spawn_cgi_post(query: &str, body: &str, extra_env: &[(&str, &str)]) -> std::p
 }
 
 /// A throwaway sessions dir for one test (unique per name + pid; RUST_
-/// TEST_THREADS=1 keeps the parallel suites from sharing it).
+/// TEST_THREADS=1 keeps the parallel suites from sharing it) — built
+/// on [`throwaway_dir`].
 fn cart_sessions_dir(tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("myshop_cart_{tag}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.to_str().unwrap().to_string()
+    throwaway_dir("cart", tag).to_str().unwrap().to_string()
 }
 
 /// The `mshop` session id off a response header block
@@ -4110,16 +4120,6 @@ fn spawn_cgi_multipart(
     child.wait_with_output().expect("the post request exits")
 }
 
-/// A throwaway media root for the upload acts (unique per tag + pid; the
-/// `MYSHOP_MEDIA_DIR` target — hermetic against the developer's real
-/// `$HOME`, the ticket-03 harness contract).
-fn media_root_dir(tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("myshop_media_{tag}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.to_str().unwrap().to_string()
-}
-
 /// A distinctive solid-colour square PNG (100×100 — deliberately not the
 /// placeholder's 4:3 box, so the crop-to-fill normaliser's 640×480 output
 /// is unmistakably the upload's): the upload acts' picture input.
@@ -4154,7 +4154,7 @@ fn the_office_picture_upload_at_create_writes_the_file_and_pins_the_row() {
     };
     let db_env = test_db.as_str();
     let sessions = cart_sessions_dir("office_picture_create");
-    let media = media_root_dir("office_picture_create");
+    let media = media_dir("office_picture_create");
     let tmp = office_throwaway_store(&mut db);
     let tmp_id = tmp.id;
 
@@ -4280,7 +4280,7 @@ fn the_office_picture_upload_at_edit_overwrites_the_file_and_updates_the_pins() 
     };
     let db_env = test_db.as_str();
     let sessions = cart_sessions_dir("office_picture_edit");
-    let media = media_root_dir("office_picture_edit");
+    let media = media_dir("office_picture_edit");
     let tmp = office_throwaway_store(&mut db);
     let tmp_id = tmp.id;
     let base_env = || {
@@ -4449,7 +4449,7 @@ fn the_office_picture_upload_rejections_flash_and_write_nothing() {
     };
     let db_env = test_db.as_str();
     let sessions = cart_sessions_dir("office_picture_reject");
-    let media = media_root_dir("office_picture_reject");
+    let media = media_dir("office_picture_reject");
     let tmp = office_throwaway_store(&mut db);
     let tmp_id = tmp.id;
 
@@ -4561,7 +4561,7 @@ fn the_office_picture_upload_empty_file_part_is_no_picture() {
     };
     let db_env = test_db.as_str();
     let sessions = cart_sessions_dir("office_picture_empty");
-    let media = media_root_dir("office_picture_empty");
+    let media = media_dir("office_picture_empty");
     let tmp = office_throwaway_store(&mut db);
     let tmp_id = tmp.id;
 
