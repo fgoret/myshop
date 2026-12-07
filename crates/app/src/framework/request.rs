@@ -93,8 +93,8 @@ pub struct AppRequest {
     /// fallback, no crash; uploads are rejected and the media route serves
     /// generated pictures only). Consumed by the office picture upload
     /// (product-media ticket 03 — the office controller's validation + the
-    /// `create` / `update` write paths); the media route's disk-first leg
-    /// (ticket 04) consumes it next.
+    /// `create` / `update` write paths) and the media route's disk-first leg
+    /// (product-media ticket 04 — `shop_controller`'s `c=media` route).
     pub media_root: Option<String>,
     /// `true` when Apache delivered htmx's `HX-Request: true` XHR marker as
     /// `HTTP_HX_REQUEST` (compared case-insensitively; htmx sends
@@ -253,8 +253,8 @@ impl AppRequest {
 /// `<root>/<slug>/<file>`. A key that is not `media/<slug>/<file>`-shaped
 /// returns `None`; callers degrade to the generated placeholder. Consumed
 /// by the office picture upload (product-media ticket 03 — the office
-/// `products` write paths); the media route's disk-first leg (ticket 04)
-/// consumes it next.
+/// `products` write paths) and the media route's disk-first leg (product-media
+/// ticket 04 — `shop_controller`'s `c=media` route).
 pub fn media_file_path(root: &str, storage_key: &str) -> Option<PathBuf> {
     let mut segments = storage_key.split('/');
     if segments.next()? != "media" {
