@@ -1147,6 +1147,212 @@ fn the_media_route_serves_the_re_derived_bytes_and_404s_unknown_rows() {
 }
 
 // ---------------------------------------------------------------------------
+// Product-media ticket 04 spawn pins (spec §2.4) — the disk-first
+// `c=media` route against the seeded `test-myshop` census: the row's
+// picture file under `MYSHOP_MEDIA_DIR` wins when it exists; the
+// generated placeholder stands when it doesn't (the file absent / the
+// root unresolvable / the `storage_key` malformed); a soft-deleted
+// row keeps serving. Every act pins `MYSHOP_MEDIA_DIR` to a throwaway
+// dir (hermetic against the developer's real `$HOME` — the spawn's
+// cleared env never carries `HOME`, so without the pin the route has
+// no root at all). Graceful skip when the socket is down.
+// ---------------------------------------------------------------------------
+
+/// A throwaway media root for one test (unique per name + pid;
+/// `RUST_TEST_THREADS=1` keeps the parallel suites from sharing it) —
+/// the `MYSHOP_MEDIA_DIR` twin of [`cart_sessions_dir`].
+fn media_dir(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("myshop_media_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+/// Product-media ticket 04 pin (spec §2.4): a picture file placed at
+/// the census media row's path (row 1's `media/altura/product-00.png`
+/// → `<media dir>/altura/product-00.png`, the `media_file_path` join)
+/// with distinct bytes wins over the generated placeholder — the route
+/// serves the file's bytes (the sha256 diffs against the file, not the
+/// generated image) under the row's `mime_type`.
+#[test]
+fn the_media_route_serves_the_disk_picture_when_the_file_exists() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    // The census pin: media row 1 is the default store's product-00.
+    let media = StorefrontMedia::find(&mut db, 1, &HashSet::new())
+        .expect("media row read")
+        .expect("media row 1 seeded");
+    assert_eq!(
+        media.storage_key, "media/altura/product-00.png",
+        "the census storage_key pin"
+    );
+
+    // The throwaway media root + the row's picture file with distinct
+    // bytes (not the placeholder's — the assertion below diffs the two).
+    let dir = media_dir("disk_first");
+    std::fs::create_dir_all(format!("{dir}/altura")).unwrap();
+    let disk_bytes: Vec<u8> = (0..512u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(format!("{dir}/altura/product-00.png"), &disk_bytes).unwrap();
+
+    let out = spawn_cgi(
+        Some("m=shop&c=media&id=1"),
+        &[
+            ("MYSHOP_DB_NAME", test_db.as_str()),
+            ("MYSHOP_MEDIA_DIR", dir.as_str()),
+        ],
+    );
+    let (headers, body) = wire::split_out_binary(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers.contains("Content-Type: image/png"),
+        "the row's mime_type: {headers}"
+    );
+    // The sha256 diff: the wire bytes are the file's …
+    assert_eq!(
+        body, disk_bytes,
+        "the route serves the picture file's bytes"
+    );
+    // … not the generated placeholder's (the distinct bytes can't
+    // collide with the 640×480 PNG's encoding).
+    assert_ne!(
+        sha256_hex(&body),
+        sha256_hex(&product_image_bytes(&media.storage_key)),
+        "the bytes are the file's, not the generated placeholder's"
+    );
+}
+
+/// Product-media ticket 04 pin (spec §2.4): a malformed `storage_key`
+/// row (direct DB insert — the key has no `media/<slug>/<file>` shape,
+/// so it never resolves to a file) degrades to the generated
+/// placeholder: the route re-derives the bytes from the key under the
+/// row's `mime_type` — no crash, no 500.
+#[test]
+fn the_media_route_falls_back_to_the_generated_bytes_for_a_malformed_storage_key() {
+    use core::models::shop::storefront_media::{storefront_media_table, SLOT_PRODUCT};
+
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    // The throwaway row: a bare file name — no `media/` prefix, the
+    // malformed shape (the `media_file_path` join returns `None`).
+    let malformed = "product-99.png";
+    let generated = product_image_bytes(malformed);
+    let mut media = StorefrontMedia {
+        store_id: 1,
+        slot: SLOT_PRODUCT.into(),
+        storage_key: malformed.into(),
+        original_name: malformed.into(),
+        mime_type: "image/png".into(),
+        byte_size: generated.len() as i32,
+        width: 640,
+        height: 480,
+        sha256: sha256_hex(&generated),
+        alt_text: "Malformed-key pin".into(),
+        ..StorefrontMedia::default()
+    };
+    storefront_media_table()
+        .create(&mut db, &mut media)
+        .expect("the malformed-key media row inserts");
+    let media_id = media.id;
+
+    // An empty media root: the key is malformed anyway, but the act
+    // pins the dir like every ticket-04 act.
+    let dir = media_dir("malformed_key");
+    let out = spawn_cgi(
+        Some(&format!("m=shop&c=media&id={media_id}")),
+        &[
+            ("MYSHOP_DB_NAME", test_db.as_str()),
+            ("MYSHOP_MEDIA_DIR", dir.as_str()),
+        ],
+    );
+    // The row goes right after the request — the census stays clean
+    // even if an assertion below panics.
+    storefront_media_table()
+        .delete_record(&mut db, media_id)
+        .expect("the malformed-key media row deletes");
+
+    let (headers, body) = wire::split_out_binary(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert!(
+        headers.contains("Content-Type: image/png"),
+        "the row's mime_type: {headers}"
+    );
+    assert_eq!(
+        body, generated,
+        "the malformed key degrades to the generated placeholder"
+    );
+}
+
+/// Product-media ticket 04 pin (spec §2.4 / Q6): a product's deletion
+/// soft-deletes its media row (the product rows go, the row stays) —
+/// the route ignores `deleted_at`, so with the picture file present
+/// the already-pinned URL keeps serving the disk bytes.
+#[test]
+fn the_media_route_keeps_serving_a_soft_deleted_row_with_the_disk_file() {
+    use core::models::shop::storefront_media::{storefront_media_table, SLOT_PRODUCT};
+
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    // The post-delete shape of a product's media row: the soft-delete
+    // marker set (the office `delete` write's state), the key still
+    // well-formed. The picture file on disk carries distinct bytes.
+    let disk_bytes: Vec<u8> = (0..512u32).map(|i| (i % 199 + 7) as u8).collect();
+    let mut media = StorefrontMedia {
+        store_id: 1,
+        slot: SLOT_PRODUCT.into(),
+        storage_key: "media/altura/office-999999.png".into(),
+        original_name: "office-999999.png".into(),
+        mime_type: "image/png".into(),
+        byte_size: disk_bytes.len() as i32,
+        width: 640,
+        height: 480,
+        sha256: sha256_hex(&disk_bytes),
+        alt_text: "Soft-deleted pin".into(),
+        deleted_at: Some(chrono::Utc::now().naive_local()),
+        ..StorefrontMedia::default()
+    };
+    storefront_media_table()
+        .create(&mut db, &mut media)
+        .expect("the soft-deleted media row inserts");
+    let media_id = media.id;
+
+    // The picture file at the row's path (`media_file_path` join).
+    let dir = media_dir("soft_deleted");
+    std::fs::create_dir_all(format!("{dir}/altura")).unwrap();
+    std::fs::write(format!("{dir}/altura/office-999999.png"), &disk_bytes).unwrap();
+
+    let out = spawn_cgi(
+        Some(&format!("m=shop&c=media&id={media_id}")),
+        &[
+            ("MYSHOP_DB_NAME", test_db.as_str()),
+            ("MYSHOP_MEDIA_DIR", dir.as_str()),
+        ],
+    );
+    // The row goes right after the request — the census stays clean
+    // even if an assertion below panics.
+    storefront_media_table()
+        .delete_record(&mut db, media_id)
+        .expect("the soft-deleted media row deletes");
+
+    let (headers, body) = wire::split_out_binary(out);
+    assert!(headers.starts_with("Status: 200\r\n"), "headers: {headers}");
+    assert_eq!(
+        body, disk_bytes,
+        "the soft-deleted row keeps serving the picture file's bytes"
+    );
+    assert_ne!(
+        sha256_hex(&body),
+        sha256_hex(&product_image_bytes("media/altura/office-999999.png")),
+        "the bytes are the file's, not the generated placeholder's"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Ticket 10 spawn pins (spec §8 "cart add/remove (classic + htmx shapes)")
 // — the session cart against the seeded `test-myshop` census (product 1
 // "Table Lamp" ฿150.00 in `altura`; product 25 "Ethiopia Yirgacheffe
