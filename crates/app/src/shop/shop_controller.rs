@@ -19,10 +19,13 @@
 //!   name, description, price in the store's currency, the add-to-cart
 //!   CTA (`c=cart&a=do_add`, the ticket-10 action target), back link.
 //!   Unknown / hidden / other-store `id` → a 404 full page.
-//! - `c=media` + `id`: the `AppResponse::Binary` image route — the
-//!   bytes re-derived from the media row's `storage_key` (the
-//!   deterministic generator, `core::models::shop::product_image` —
-//!   the ticket-09 seam; no blob column, spec §5) under the row's
+//! - `c=media` + `id`: the `AppResponse::Binary` image route —
+//!   **disk-first** (product-media spec §2.4): the row's picture file
+//!   under the media root (`MYSHOP_MEDIA_DIR` / `$HOME/myshop/media`,
+//!   resolved via [`media_file_path`]) when it reads back, the bytes
+//!   re-derived from the media row's `storage_key` (the deterministic
+//!   generator, `core::models::shop::product_image` — the ticket-09
+//!   seam; no blob column, spec §5) otherwise; under the row's
 //!   `mime_type`; unknown `id` → the binary 404.
 //! - `c=cart`: the cart page — the bag's lines resolved against the
 //!   store catalog (image, name, unit price, the qty steppers, remove),
@@ -72,7 +75,7 @@ use core::models::shop::storefront_media::StorefrontMedia;
 
 use crate::framework::i18n::t;
 use crate::framework::page::{render_page, PageShell, Pre};
-use crate::framework::request::AppRequest;
+use crate::framework::request::{media_file_path, AppRequest};
 use crate::framework::response::AppResponse;
 use crate::framework::session_bag;
 use crate::framework::store_context;
@@ -350,12 +353,18 @@ fn product_page(mut ctx: ShopEnv) -> AppResponse {
     }
 }
 
-/// `c=media` + `id`: the binary image route (spec §3.1 / §4.2): the
-/// media row's bytes re-derived from its `storage_key` (the
-/// deterministic generator — the stored `sha256` / `byte_size` pins
-/// stay authoritative) under the row's `mime_type`; unknown `id` → the
-/// binary 404. No session / store chrome: the `<img>` tag's plain
-/// GET.
+/// `c=media` + `id`: the binary image route (spec §3.1 / §4.2,
+/// product-media spec §2.4): **disk-first** — the row's picture file
+/// (`media_file_path` resolves the `storage_key` to
+/// `<media root>/<slug>/<file>`) when it reads back; the bytes
+/// re-derived from the `storage_key` (the deterministic generator —
+/// the stored `sha256` / `byte_size` pins stay authoritative) when the
+/// file is absent, the media root unresolvable, or the key malformed
+/// (the generated placeholder, exactly as before). Under the row's
+/// `mime_type` either way; unknown `id` → the binary 404. The route
+/// ignores `deleted_at`: product deletion keeps the file (the row
+/// soft-deletes with it), so pinned URLs keep serving. No session /
+/// store chrome: the `<img>` tag's plain GET.
 fn media_route(mut ctx: ShopEnv) -> AppResponse {
     let id = positive_id(ctx.req);
     let media = id.and_then(|id| {
@@ -367,7 +376,19 @@ fn media_route(mut ctx: ShopEnv) -> AppResponse {
     });
     match media {
         Some(media) => {
-            AppResponse::binary(media.mime_type, product_image_bytes(&media.storage_key))
+            // The disk-first arm (product-media ticket 04): the row's
+            // picture file under the request's media root when it
+            // reads back; any miss (no root, malformed key, absent or
+            // unreadable file) degrades to the generated placeholder —
+            // the route never 500s on a media-read failure.
+            let disk = ctx
+                .req
+                .media_root
+                .as_deref()
+                .and_then(|root| media_file_path(root, &media.storage_key))
+                .and_then(|path| std::fs::read(path).ok());
+            let bytes = disk.unwrap_or_else(|| product_image_bytes(&media.storage_key));
+            AppResponse::binary(media.mime_type, bytes)
         }
         None => {
             eprintln!("myshop: shop: media {id:?} not found");
