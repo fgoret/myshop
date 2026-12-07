@@ -91,10 +91,10 @@ pub struct AppRequest {
     /// `MYSHOP_MEDIA_DIR` override when set, else `$HOME/myshop/media` from
     /// the `HOME` env, else `None` (unresolvable — no second hardcoded
     /// fallback, no crash; uploads are rejected and the media route serves
-    /// generated pictures only). The consumers (the office upload, the media
-    /// route) land in product-media tickets 03/04; the bin-target dead-code
-    /// lint is allowed until then.
-    #[allow(dead_code)]
+    /// generated pictures only). Consumed by the office picture upload
+    /// (product-media ticket 03 — the office controller's validation + the
+    /// `create` / `update` write paths) and the media route's disk-first leg
+    /// (product-media ticket 04 — `shop_controller`'s `c=media` route).
     pub media_root: Option<String>,
     /// `true` when Apache delivered htmx's `HX-Request: true` XHR marker as
     /// `HTTP_HX_REQUEST` (compared case-insensitively; htmx sends
@@ -111,10 +111,9 @@ pub struct AppRequest {
     /// `name`, first part winning on a duplicate name. Empty for
     /// form-encoded bodies and GETs (the text parts of a multipart body
     /// merge into [`params`] under the same rules). Copied wholesale from
-    /// spider7 (bank 17's title-deed upload was its consumer); the bin-
-    /// target dead-code lint is allowed until a myshop screen consumes a
-    /// file part.
-    #[allow(dead_code)]
+    /// spider7 (bank 17's title-deed upload was its consumer); the office
+    /// product form's `picture` upload (product-media ticket 03) reads it
+    /// through the office controller's `save_product`.
     pub files: HashMap<String, Part>,
 }
 
@@ -252,10 +251,10 @@ impl AppRequest {
 /// census's `media/<slug>/product-NN.png` and the office's
 /// `media/<slug>/office-<id>.png` shapes) — and the file is
 /// `<root>/<slug>/<file>`. A key that is not `media/<slug>/<file>`-shaped
-/// returns `None`; callers degrade to the generated placeholder. The
-/// consumers (the office upload, the media route) land in product-media
-/// tickets 03/04; the bin-target dead-code lint is allowed until then.
-#[allow(dead_code)]
+/// returns `None`; callers degrade to the generated placeholder. Consumed
+/// by the office picture upload (product-media ticket 03 — the office
+/// `products` write paths) and the media route's disk-first leg (product-media
+/// ticket 04 — `shop_controller`'s `c=media` route).
 pub fn media_file_path(root: &str, storage_key: &str) -> Option<PathBuf> {
     let mut segments = storage_key.split('/');
     if segments.next()? != "media" {
