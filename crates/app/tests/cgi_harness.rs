@@ -3812,3 +3812,667 @@ fn the_office_product_do_save_validation_fails_flash_and_writes_nothing() {
 
     delete_throwaway_store(&mut db, tmp_id);
 }
+
+// ---------------------------------------------------------------------------
+// Product-media ticket 03 spawn pins (spec §2.3) — the office picture
+// upload: the multipart `picture` file part through the office `do_save`
+// (create + edit), the picture file under the throwaway media root + the
+// `storefront_media` row's pins. Every upload act pins `MYSHOP_MEDIA_DIR`
+// to a throwaway temp dir (hermetic against the developer's real `$HOME`).
+// The writes ride the throwaway store (the census rows stay untouched);
+// graceful skip when the socket is down (the spider7 live-test convention).
+// ---------------------------------------------------------------------------
+
+/// The harness's multipart boundary — the `CONTENT_TYPE` param the
+/// multipart spawn pins and the body builder's separator (a string the
+/// picture bytes cannot collide with).
+const MULTIPART_BOUNDARY: &str = "----myshopPictureBoundary03";
+
+/// One `multipart/form-data` text part (no filename — the part parses
+/// text-like and merges into the request's params, the form-encoded
+/// rules).
+fn multipart_text(name: &str, value: &str) -> Vec<u8> {
+    let mut b = format!("--{MULTIPART_BOUNDARY}\r\n").into_bytes();
+    b.extend_from_slice(format!("Content-Disposition: form-data; name=\"{name}\"\r\n").as_bytes());
+    b.extend_from_slice(b"\r\n");
+    b.extend_from_slice(value.as_bytes());
+    b.extend_from_slice(b"\r\n");
+    b
+}
+
+/// One `multipart/form-data` file part — the browser's shape: the
+/// `filename` + the declared content type + the bytes. An empty
+/// `file_name` + empty `content` + `application/octet-stream` is the
+/// browser's empty-file shape (the form submitted without choosing a
+/// file).
+fn multipart_file(name: &str, file_name: &str, content_type: &str, content: &[u8]) -> Vec<u8> {
+    let mut b = format!("--{MULTIPART_BOUNDARY}\r\n").into_bytes();
+    b.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"{file_name}\"\r\n")
+            .as_bytes(),
+    );
+    b.extend_from_slice(format!("Content-Type: {content_type}\r\n").as_bytes());
+    b.extend_from_slice(b"\r\n");
+    b.extend_from_slice(content);
+    b.extend_from_slice(b"\r\n");
+    b
+}
+
+/// The `multipart/form-data` body: the parts + the closing boundary.
+fn multipart_body(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = Vec::new();
+    for part in parts {
+        b.extend_from_slice(part);
+    }
+    b.extend_from_slice(format!("--{MULTIPART_BOUNDARY}--\r\n").as_bytes());
+    b
+}
+
+/// The multipart twin of [`spawn_cgi_post`]: the same cleared environment
+/// and piped stdin, `CONTENT_TYPE: multipart/form-data; boundary=…` and the
+/// raw binary body (the file part's bytes need not be UTF-8 — the way
+/// Apache delivers the browser's file upload; the query keeps the routing
+/// fields, the body carries the form's text fields and the file part).
+fn spawn_cgi_multipart(
+    query: &str,
+    body: &[u8],
+    extra_env: &[(&str, &str)],
+) -> std::process::Output {
+    let mut cmd = cgi_command();
+    cmd.env("REQUEST_METHOD", "POST")
+        .env("CONTENT_LENGTH", body.len().to_string())
+        .env(
+            "CONTENT_TYPE",
+            format!("multipart/form-data; boundary={MULTIPART_BOUNDARY}"),
+        )
+        .env("QUERY_STRING", query);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the built myshop binary");
+    child
+        .stdin
+        .as_mut()
+        .expect("piped stdin")
+        .write_all(body)
+        .expect("the multipart body writes");
+    child.wait_with_output().expect("the post request exits")
+}
+
+/// A throwaway media root for the upload acts (unique per tag + pid; the
+/// `MYSHOP_MEDIA_DIR` target — hermetic against the developer's real
+/// `$HOME`, the ticket-03 harness contract).
+fn media_root_dir(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("myshop_media_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+/// A distinctive solid-colour square PNG (100×100 — deliberately not the
+/// placeholder's 4:3 box, so the crop-to-fill normaliser's 640×480 output
+/// is unmistakably the upload's): the upload acts' picture input.
+fn solid_picture_png(rgb: [u8; 3]) -> Vec<u8> {
+    let img = image::ImageBuffer::from_pixel(100, 100, image::Rgb(rgb));
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .expect("encode the test PNG");
+    buf.into_inner()
+}
+
+/// A valid JPEG (the wrong-format rejection's input — a decodable image
+/// that is not a PNG, the content detection's discriminator).
+fn picture_jpeg() -> Vec<u8> {
+    let img = common::misc::image_utils::empty_image(0, image::Rgb([20, 200, 20]));
+    common::misc::image_utils::image_to_jpg_with_quality(&img, 0.9).expect("the test JPEG")
+}
+
+/// Ticket 03 spawn pin (spec §2.3, upload-at-create): the multipart
+/// `do_save` with a `picture` file part creates the product with its
+/// picture — the file on disk at `<media root>/<slug>/<office key's
+/// file>`, the crop-to-fill 640×480 box stored, and the media row's
+/// pins = the stored bytes (`sha256` / `byte_size` / dimensions),
+/// `original_name` = the client's file name, `alt_text` the product
+/// name, the `storage_key` the office's.
+#[test]
+fn the_office_picture_upload_at_create_writes_the_file_and_pins_the_row() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_picture_create");
+    let media = media_root_dir("office_picture_create");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    // The create form POSTed multipart with a picture file part.
+    let picture = solid_picture_png([200, 30, 30]);
+    let body = multipart_body(&[
+        multipart_text("name", "Picture Mug"),
+        multipart_text("description", "A mug with a picture"),
+        multipart_text("price", "12.00"),
+        multipart_text("is_visible", "1"),
+        multipart_text("sort_order", "3"),
+        multipart_file("picture", "my-mug.png", "image/png", &picture),
+    ]);
+    let out = spawn_cgi_multipart(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        &body,
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("MYSHOP_MEDIA_DIR", media.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &cookie).contains("Product created."),
+        "the create flash lands in the session: {cookie}"
+    );
+
+    // The fresh row ids (the product's media reference ids the media
+    // row — the ticket-13 create's shape).
+    let pid = db
+        .single("select id from products where name = 'Picture Mug'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created product row");
+    let mid = image_reference_id(
+        &db.single(&format!("select image from products where id = {pid}"))
+            .unwrap()
+            .expect("the product's media reference"),
+    )
+    .expect("the reference ids the media row");
+
+    // The file on disk: `<media root>/<slug>/<office key's file>` — the
+    // crop-to-fill normaliser's output (the exact 640×480 box, a PNG).
+    let path = format!("{media}/port12tmp/office-{pid}.png");
+    let stored =
+        std::fs::read(&path).unwrap_or_else(|e| panic!("the picture file missing at {path}: {e}"));
+    let decoded = image::load_from_memory(&stored).expect("the stored file decodes");
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (640, 480),
+        "the stored file is the exact 640×480 box: {path}"
+    );
+    assert_eq!(
+        common::misc::ContentType::detect(&stored),
+        Some(common::misc::ContentType::Png),
+        "the stored file is a PNG: {path}"
+    );
+
+    // The media row's pins = the stored bytes.
+    let m = db
+        .named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the media row");
+    assert_eq!(
+        m.get_string("storage_key").unwrap(),
+        format!("media/port12tmp/office-{pid}.png"),
+        "the office storage key"
+    );
+    assert_eq!(
+        m.get_string("original_name").unwrap(),
+        "my-mug.png",
+        "the client's file name is the original_name pin"
+    );
+    assert_eq!(m.get_string("mime_type").unwrap(), "image/png");
+    assert_eq!(m.get_int("width").unwrap(), 640);
+    assert_eq!(m.get_int("height").unwrap(), 480);
+    assert_eq!(
+        m.get_int("byte_size").unwrap() as usize,
+        stored.len(),
+        "the stored byte_size pin"
+    );
+    assert_eq!(
+        m.get_string("sha256").unwrap(),
+        sha256_hex(&stored),
+        "the stored sha256 pin"
+    );
+    assert_eq!(m.get_string("alt_text").unwrap(), "Picture Mug");
+    assert_eq!(m.get_string("slot").unwrap(), "product");
+    assert!(m.opt_datetime("deleted_at").unwrap().is_none());
+
+    // The listing row stands (the create's full shape).
+    assert_eq!(
+        db.single(&format!(
+            "select count(*) from store_products where product_id = {pid}"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("1"),
+        "the listing row"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+/// Ticket 03 spawn pin (spec §2.3, upload-at-edit): the multipart edit
+/// overwrites the product's picture file + updates the row's pins (the
+/// `storage_key` unchanged); a save **without** a file part (the empty
+/// file part — the browser's no-file shape) leaves the row + the file
+/// untouched.
+#[test]
+fn the_office_picture_upload_at_edit_overwrites_the_file_and_updates_the_pins() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_picture_edit");
+    let media = media_root_dir("office_picture_edit");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+    let base_env = || {
+        [
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("MYSHOP_MEDIA_DIR", media.as_str()),
+        ]
+    };
+
+    // The create with the first picture (a red square PNG).
+    let first = solid_picture_png([200, 30, 30]);
+    let out = spawn_cgi_multipart(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        &multipart_body(&[
+            multipart_text("name", "Edit Mug"),
+            multipart_text("price", "20.00"),
+            multipart_text("is_visible", "1"),
+            multipart_file("picture", "first.png", "image/png", &first),
+        ]),
+        &base_env(),
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let pid = db
+        .single("select id from products where name = 'Edit Mug'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created product row");
+    let sp_id = db
+        .single(&format!(
+            "select id from store_products where product_id = {pid}"
+        ))
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created listing row");
+    let mid = image_reference_id(
+        &db.single(&format!("select image from products where id = {pid}"))
+            .unwrap()
+            .expect("the product's media reference"),
+    )
+    .expect("the reference ids the media row");
+    let path = format!("{media}/port12tmp/office-{pid}.png");
+    let first_stored = std::fs::read(&path).expect("the create's picture file");
+    let media_pins = |db: &mut Database| {
+        db.named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the media row")
+    };
+    assert_eq!(
+        media_pins(&mut db).get_string("sha256").unwrap(),
+        sha256_hex(&first_stored),
+        "the create's pins are the first file's"
+    );
+
+    // The edit with the second picture (a blue square PNG): the file is
+    // overwritten + the pins update (the storage key unchanged).
+    let second = solid_picture_png([30, 30, 200]);
+    let out = spawn_cgi_multipart(
+        &format!("m=office&c=products&a=do_save&id={sp_id}&s=port12tmp"),
+        &multipart_body(&[
+            multipart_text("name", "Edit Mug"),
+            multipart_text("description", "Replaced"),
+            multipart_text("price", "22.50"),
+            multipart_text("is_visible", "1"),
+            multipart_file("picture", "second.png", "image/png", &second),
+        ]),
+        &base_env(),
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &cookie).contains("Product saved."),
+        "the edit flash lands in the session: {cookie}"
+    );
+    let second_stored = std::fs::read(&path).expect("the picture file stands");
+    assert_ne!(
+        second_stored, first_stored,
+        "the edit overwrote the picture file"
+    );
+    let decoded = image::load_from_memory(&second_stored).expect("the stored file decodes");
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (640, 480),
+        "the replacement is the exact 640×480 box"
+    );
+    let m = media_pins(&mut db);
+    assert_eq!(
+        m.get_string("storage_key").unwrap(),
+        format!("media/port12tmp/office-{pid}.png"),
+        "the storage key is unchanged"
+    );
+    assert_eq!(m.get_string("original_name").unwrap(), "second.png");
+    assert_eq!(m.get_string("mime_type").unwrap(), "image/png");
+    assert_eq!(m.get_int("width").unwrap(), 640);
+    assert_eq!(m.get_int("height").unwrap(), 480);
+    assert_eq!(
+        m.get_int("byte_size").unwrap() as usize,
+        second_stored.len()
+    );
+    assert_eq!(
+        m.get_string("sha256").unwrap(),
+        sha256_hex(&second_stored),
+        "the pins are the replacement file's"
+    );
+    assert_eq!(m.get_string("alt_text").unwrap(), "Edit Mug");
+
+    // The save without a file part (the empty file part — the browser's
+    // no-file shape): the row + the file stand untouched.
+    let out = spawn_cgi_multipart(
+        &format!("m=office&c=products&a=do_save&id={sp_id}&s=port12tmp"),
+        &multipart_body(&[
+            multipart_text("name", "Edit Mug"),
+            multipart_text("description", "Replaced"),
+            multipart_text("price", "22.50"),
+            multipart_text("is_visible", "1"),
+            multipart_file("picture", "", "application/octet-stream", b""),
+        ]),
+        &base_env(),
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &cookie).contains("Product saved."),
+        "the no-picture edit flash lands in the session: {cookie}"
+    );
+    let untouched = std::fs::read(&path).expect("the picture file stands");
+    assert_eq!(
+        untouched, second_stored,
+        "the no-picture save left the file untouched"
+    );
+    let m = media_pins(&mut db);
+    assert_eq!(
+        m.get_string("sha256").unwrap(),
+        sha256_hex(&second_stored),
+        "the no-picture save left the pins untouched"
+    );
+    assert_eq!(m.get_string("original_name").unwrap(), "second.png");
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+/// Ticket 03 spawn pin (spec §2.3, rejections): each upload validation
+/// failure flashes its form error (the classic 302 + the session flash)
+/// and writes nothing — no rows, no file under the media root:
+/// - a valid JPEG (the wrong format — the content detection, not the
+///   file name, is the gate);
+/// - a >10 MB payload (the PNG magic passes the detection; the size cap
+///   rejects);
+/// - the no-media-root arm (no `MYSHOP_MEDIA_DIR`, no `HOME` in the
+///   cleared env — ticket 02's unresolvable resolution);
+/// - a non-creatable media root (the slug directory's `create_dir_all`
+///   fails — the generic write-failure arm).
+#[test]
+fn the_office_picture_upload_rejections_flash_and_write_nothing() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_picture_reject");
+    let media = media_root_dir("office_picture_reject");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    // The act's flash + the nothing-written check.
+    let act = |body: Vec<u8>, extra_env: &[(&str, &str)], expect_flash: &str| {
+        let mut env = vec![
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+        ];
+        env.extend_from_slice(extra_env);
+        let out = spawn_cgi_multipart("m=office&c=products&a=do_save&s=port12tmp", &body, &env);
+        let (headers, _body) = wire::split_out(out);
+        assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+        let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+        let file = session_file(&sessions, &cookie);
+        assert!(
+            file.contains(expect_flash),
+            "the flash carries {expect_flash:?}: {file}"
+        );
+    };
+    let picture_fields = |bytes: Vec<u8>, file_name: &str| {
+        vec![
+            multipart_text("name", "Rejected Mug"),
+            multipart_text("price", "9.00"),
+            multipart_file("picture", file_name, "image/png", &bytes),
+        ]
+    };
+
+    // The JPEG: a valid image, the wrong format — the content detection
+    // rejects it (not the file name, not the part's declared type).
+    let jpeg = picture_jpeg();
+    assert_eq!(
+        common::misc::ContentType::detect(&jpeg),
+        Some(common::misc::ContentType::Jpeg),
+        "the test input is a valid JPEG"
+    );
+    act(
+        multipart_body(&picture_fields(jpeg, "not-a-png.png")),
+        &[("MYSHOP_MEDIA_DIR", media.as_str())],
+        "Picture must be a PNG image.",
+    );
+
+    // The >10 MB payload: the PNG magic passes the detection; the size
+    // cap rejects (10 MB + the 8-byte magic over the cap).
+    let mut oversized = b"\x89PNG\r\n\x1a\n".to_vec();
+    oversized.extend(std::iter::repeat_n(0u8, 10 * 1024 * 1024));
+    act(
+        multipart_body(&picture_fields(oversized, "huge.png")),
+        &[("MYSHOP_MEDIA_DIR", media.as_str())],
+        "Picture must be 10 MB or smaller.",
+    );
+
+    // The no-media-root arm: the cleared env carries no `MYSHOP_MEDIA_DIR`
+    // and no `HOME` — ticket 02's unresolvable resolution.
+    act(
+        multipart_body(&picture_fields(
+            solid_picture_png([30, 200, 30]),
+            "rootless.png",
+        )),
+        &[],
+        "Picture storage is not configured.",
+    );
+
+    // The non-creatable media root: the slug directory's `create_dir_all`
+    // fails under the regular file — the generic write-failure arm.
+    act(
+        multipart_body(&picture_fields(
+            solid_picture_png([200, 200, 30]),
+            "nocreatable.png",
+        )),
+        &[("MYSHOP_MEDIA_DIR", "/dev/null/myshop-media")],
+        "Product could not be saved.",
+    );
+
+    // Nothing written: no product row on the store, nothing under the
+    // media root.
+    assert!(
+        db.single("select id from products where name = 'Rejected Mug'")
+            .unwrap()
+            .is_none(),
+        "no product row on a rejected upload"
+    );
+    assert_eq!(
+        db.single(&format!(
+            "select count(*) from storefront_media where store_id = {tmp_id}"
+        ))
+        .unwrap()
+        .as_deref(),
+        Some("0"),
+        "no media rows on a rejected upload"
+    );
+    assert!(
+        std::fs::read_dir(&media).unwrap().next().is_none(),
+        "nothing under the media root on a rejected upload"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+/// Ticket 03 spawn pin (spec §2.3, the empty file part): the create form
+/// submitted without choosing a file (the browser's empty-file shape —
+/// `filename=""` + empty content) is "no picture" — the placeholder row
+/// as today, no file written under the media root.
+#[test]
+fn the_office_picture_upload_empty_file_part_is_no_picture() {
+    let (test_db, mut db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+    let sessions = cart_sessions_dir("office_picture_empty");
+    let media = media_root_dir("office_picture_empty");
+    let tmp = office_throwaway_store(&mut db);
+    let tmp_id = tmp.id;
+
+    let out = spawn_cgi_multipart(
+        "m=office&c=products&a=do_save&s=port12tmp",
+        &multipart_body(&[
+            multipart_text("name", "Empty Part Mug"),
+            multipart_text("price", "9.00"),
+            multipart_file("picture", "", "application/octet-stream", b""),
+        ]),
+        &[
+            ("MYSHOP_DB_NAME", db_env),
+            ("MYSHOP_SESSIONS_DIR", sessions.as_str()),
+            ("MYSHOP_MEDIA_DIR", media.as_str()),
+        ],
+    );
+    let (headers, _body) = wire::split_out(out);
+    assert!(headers.starts_with("Status: 302\r\n"), "headers: {headers}");
+    let cookie = mshop_session_id(&headers).expect("the guest session cookie");
+    assert!(
+        session_file(&sessions, &cookie).contains("Product created."),
+        "the create flash lands in the session: {cookie}"
+    );
+
+    // The placeholder row (the ticket-13 create's pins), no file.
+    let pid = db
+        .single("select id from products where name = 'Empty Part Mug'")
+        .unwrap()
+        .and_then(|v| v.parse::<i32>().ok())
+        .expect("the created product row");
+    let mid = image_reference_id(
+        &db.single(&format!("select image from products where id = {pid}"))
+            .unwrap()
+            .expect("the product's media reference"),
+    )
+    .expect("the reference ids the media row");
+    let key = format!("media/port12tmp/office-{pid}.png");
+    let bytes = product_image_bytes(&key);
+    let m = db
+        .named_query(
+            &format!("select * from storefront_media where id = {mid}"),
+            0,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the media row");
+    assert_eq!(m.get_string("storage_key").unwrap(), key);
+    assert_eq!(
+        m.get_string("original_name").unwrap(),
+        format!("office-{pid}.png"),
+        "the placeholder's original name"
+    );
+    assert_eq!(
+        m.get_string("sha256").unwrap(),
+        sha256_hex(&bytes),
+        "the placeholder's hash"
+    );
+    assert_eq!(
+        m.get_int("byte_size").unwrap() as usize,
+        bytes.len(),
+        "the placeholder's byte size"
+    );
+    assert!(
+        std::fs::read_dir(&media).unwrap().next().is_none(),
+        "the empty file part writes no file under the media root"
+    );
+
+    delete_throwaway_store(&mut db, tmp_id);
+}
+
+/// Ticket 03 spawn pin (spec §2.3, the form): the create and the edit
+/// forms carry the multipart picture field (`enctype="multipart/form-data"`
+/// and the `accept="image/png"` file input); the edit form shows the
+/// product's current picture (the `c=media` thumbnail) beside the
+/// replace input, the create form carries none.
+#[test]
+fn the_office_product_form_carries_the_picture_field_and_the_edit_thumbnail() {
+    let (test_db, _db) = match census_db() {
+        Some(c) => c,
+        None => return,
+    };
+    let db_env = test_db.as_str();
+
+    // The create arm: the multipart enctype + the file input, no
+    // thumbnail (the product has no picture yet).
+    let out = spawn_cgi(
+        Some("m=office&c=products&a=do_new&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"enctype="multipart/form-data""#)
+            && body.contains(r#"name="picture" type="file" accept="image/png""#),
+        "the create form carries the multipart picture field: {body}"
+    );
+    assert!(
+        !body.contains("office-product-thumb"),
+        "the create form shows no current picture: {body}"
+    );
+
+    // The edit arm (the census listing 1 / product 1, media 1): the
+    // current picture's thumbnail beside the replace input.
+    let out = spawn_cgi(
+        Some("m=office&c=products&a=do_new&id=1&s=altura"),
+        &[("MYSHOP_DB_NAME", db_env)],
+    );
+    let (_headers, body) = wire::split_out(out);
+    assert!(
+        body.contains(r#"enctype="multipart/form-data""#)
+            && body.contains(r#"name="picture" type="file" accept="image/png""#),
+        "the edit form carries the multipart picture field: {body}"
+    );
+    assert!(
+        body.contains(
+            r#"<img class="office-product-thumb" src="?m=shop&c=media&id=1" width="48" height="36" alt="Table Lamp""#
+        ),
+        "the edit form shows the current picture beside the replace input: {body}"
+    );
+}
