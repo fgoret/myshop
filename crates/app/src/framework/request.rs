@@ -19,6 +19,7 @@
 //! only a present-but-unknown value (e.g. `m=garbage`) is a 404.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use common::framework::language::Language;
 use common::framework::part::Part;
@@ -39,6 +40,10 @@ const DEFAULT_SESSIONS_DIR: &str = "/opt/www/myshop/sessions";
 
 /// The env var that overrides the OnDisk sessions directory.
 pub const SESSIONS_DIR_ENV: &str = "MYSHOP_SESSIONS_DIR";
+
+/// The env var that overrides the media root (product-media ticket 02);
+/// the default is `$HOME/myshop/media`, resolved from the `HOME` env.
+pub const MEDIA_DIR_ENV: &str = "MYSHOP_MEDIA_DIR";
 
 /// A full request parsed from the CGI environment + body.
 ///
@@ -81,6 +86,16 @@ pub struct AppRequest {
     /// The OnDisk sessions directory (`MYSHOP_SESSIONS_DIR` or the default);
     /// carried so [`AppRequest::store`] can build a store to save/delete.
     pub sessions_dir: String,
+    /// The media root (product-media spec §2.2) — the directory holding one
+    /// subdirectory per store slug with the product picture files: the
+    /// `MYSHOP_MEDIA_DIR` override when set, else `$HOME/myshop/media` from
+    /// the `HOME` env, else `None` (unresolvable — no second hardcoded
+    /// fallback, no crash; uploads are rejected and the media route serves
+    /// generated pictures only). Consumed by the office picture upload
+    /// (product-media ticket 03 — the office controller's validation + the
+    /// `create` / `update` write paths) and the media route's disk-first leg
+    /// (product-media ticket 04 — `shop_controller`'s `c=media` route).
+    pub media_root: Option<String>,
     /// `true` when Apache delivered htmx's `HX-Request: true` XHR marker as
     /// `HTTP_HX_REQUEST` (compared case-insensitively; htmx sends
     /// lowercase) — the request wants an htmx-shaped response (ADR-0008):
@@ -96,10 +111,9 @@ pub struct AppRequest {
     /// `name`, first part winning on a duplicate name. Empty for
     /// form-encoded bodies and GETs (the text parts of a multipart body
     /// merge into [`params`] under the same rules). Copied wholesale from
-    /// spider7 (bank 17's title-deed upload was its consumer); the bin-
-    /// target dead-code lint is allowed until a myshop screen consumes a
-    /// file part.
-    #[allow(dead_code)]
+    /// spider7 (bank 17's title-deed upload was its consumer); the office
+    /// product form's `picture` upload (product-media ticket 03) reads it
+    /// through the office controller's `save_product`.
     pub files: HashMap<String, Part>,
 }
 
@@ -132,6 +146,20 @@ impl AppRequest {
         let cookie_header = get("HTTP_COOKIE");
         let sessions_dir =
             get(SESSIONS_DIR_ENV).unwrap_or_else(|| DEFAULT_SESSIONS_DIR.to_string());
+        // The media root (product-media ticket 02, spec §2.2): the
+        // `MYSHOP_MEDIA_DIR` override when set; else `$HOME/myshop/media`
+        // from the `HOME` env; else `None` (unresolvable — no second
+        // hardcoded fallback, no crash). An empty value reads as absent
+        // (the `get` rule), so `MYSHOP_MEDIA_DIR=` falls through to `HOME`.
+        let media_root = get(MEDIA_DIR_ENV).or_else(|| {
+            get("HOME").map(|home| {
+                Path::new(&home)
+                    .join("myshop")
+                    .join("media")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        });
         // htmx sets `HX-Request: true` on its XHRs; Apache passes it through
         // as `HTTP_HX_REQUEST` (standard CGI env naming, same mechanism as
         // `HTTP_HOST`). Value comparison is case-insensitive; any value
@@ -202,6 +230,7 @@ impl AppRequest {
             lang,
             referer,
             sessions_dir,
+            media_root,
             hx_request,
             params,
             files,
@@ -213,6 +242,30 @@ impl AppRequest {
     pub fn store(&self) -> SessionStore {
         SessionStore::with_dir(SessionStrategy::OnDisk, self.sessions_dir.clone())
     }
+}
+
+/// Resolve a `storefront_media` row's `storage_key` to its picture file
+/// under the media root (product-media ticket 02, spec §2.1). The key is
+/// `media/<slug>/<file>` — the leading `media/` segment plus exactly two
+/// remaining non-empty segments, no separators inside them (both the
+/// census's `media/<slug>/product-NN.png` and the office's
+/// `media/<slug>/office-<id>.png` shapes) — and the file is
+/// `<root>/<slug>/<file>`. A key that is not `media/<slug>/<file>`-shaped
+/// returns `None`; callers degrade to the generated placeholder. Consumed
+/// by the office picture upload (product-media ticket 03 — the office
+/// `products` write paths) and the media route's disk-first leg (product-media
+/// ticket 04 — `shop_controller`'s `c=media` route).
+pub fn media_file_path(root: &str, storage_key: &str) -> Option<PathBuf> {
+    let mut segments = storage_key.split('/');
+    if segments.next()? != "media" {
+        return None;
+    }
+    let slug = segments.next()?;
+    let file = segments.next()?;
+    if slug.is_empty() || file.is_empty() || segments.next().is_some() {
+        return None;
+    }
+    Some(Path::new(root).join(slug).join(file))
 }
 
 /// Extract the `mshop` cookie value from an `HTTP_COOKIE` header string.
@@ -546,6 +599,68 @@ mod tests {
     fn from_env_referer_none_when_absent() {
         let req = AppRequest::from_env(vars(&[]), "");
         assert!(req.referer.is_none(), "absent HTTP_REFERER must be None");
+    }
+
+    // `media_root` resolution (product-media ticket 02): the
+    // `MYSHOP_MEDIA_DIR` override wins; else `$HOME/myshop/media` from
+    // `HOME`; else unresolvable (`None`) — no second hardcoded fallback.
+    // Driven by the controlled env iterator (no real-env mutation).
+
+    #[test]
+    fn from_env_media_root_prefers_the_env_override() {
+        // The override wins even when `HOME` is present.
+        let req = AppRequest::from_env(
+            vars(&[(MEDIA_DIR_ENV, "/srv/myshop-media"), ("HOME", "/home/fg")]),
+            "",
+        );
+        assert_eq!(req.media_root.as_deref(), Some("/srv/myshop-media"));
+    }
+
+    #[test]
+    fn from_env_media_root_defaults_to_home_myshop_media() {
+        let req = AppRequest::from_env(vars(&[("HOME", "/home/fg")]), "");
+        assert_eq!(req.media_root.as_deref(), Some("/home/fg/myshop/media"));
+    }
+
+    #[test]
+    fn from_env_media_root_none_when_env_and_home_absent() {
+        let req = AppRequest::from_env(vars(&[]), "");
+        assert!(
+            req.media_root.is_none(),
+            "no override and no HOME must leave the media root unresolvable"
+        );
+    }
+
+    // `media_file_path` (product-media ticket 02, spec §2.1): the
+    // `storage_key` `media/<slug>/<file>` resolves to `<root>/<slug>/<file>`;
+    // a malformed key returns `None` (the callers degrade to the generated
+    // placeholder).
+
+    #[test]
+    fn media_file_path_joins_the_slug_and_file_under_the_root() {
+        // Both census shapes pin: the census's `media/<slug>/product-NN.png`
+        // and the office's `media/<slug>/office-<id>.png`.
+        assert_eq!(
+            media_file_path("/srv/myshop-media", "media/altura/product-05.png"),
+            Some(PathBuf::from("/srv/myshop-media/altura/product-05.png"))
+        );
+        assert_eq!(
+            media_file_path("/srv/myshop-media", "media/altura/office-234.png"),
+            Some(PathBuf::from("/srv/myshop-media/altura/office-234.png"))
+        );
+    }
+
+    #[test]
+    fn media_file_path_none_for_malformed_keys() {
+        // No `media/` prefix, an extra segment, an empty segment, an empty
+        // key: all unresolvable → the placeholder degradation.
+        assert_eq!(media_file_path("/srv/myshop-media", "product-05.png"), None);
+        assert_eq!(
+            media_file_path("/srv/myshop-media", "media/altura/sub/x.png"),
+            None
+        );
+        assert_eq!(media_file_path("/srv/myshop-media", "media//x.png"), None);
+        assert_eq!(media_file_path("/srv/myshop-media", ""), None);
     }
 
     // `from_env`'s `multipart/form-data` body (bank 17): the fields merge

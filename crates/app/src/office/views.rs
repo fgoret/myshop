@@ -512,6 +512,13 @@ pub fn product_form(
 /// The checkbox's presence is the `is_visible` value (a checked
 /// checkbox POSTs `is_visible=1`; an unchecked one POSTs nothing —
 /// the handler's `contains_key` arm).
+///
+/// The picture field (product-media ticket 03, spec §2.3): the form is
+/// `enctype="multipart/form-data"` with the `picture` file input
+/// (`accept="image/png"` — the server re-detects by content); the edit
+/// arm shows the product's current picture (the `c=media` thumbnail,
+/// the list row's shape) beside the replace input — replace-only, no
+/// revert control.
 pub fn product_form_region(
     lang: Language,
     store: Option<&Store>,
@@ -536,7 +543,8 @@ pub fn product_form_region(
             div class="card office-product-form" {
                 h2 { (title) }
                 form method="post" action=(maud::PreEscaped(url.clone()))
-                    hx-post=(url.clone()) hx-target="#product-region" hx-swap="outerHTML" {
+                    hx-post=(url.clone()) hx-target="#product-region" hx-swap="outerHTML"
+                    enctype="multipart/form-data" {
                     div class="field" {
                         label class="lbl" for="office-product-name" {
                             (t(lang, "Product name", "ชื่อสินค้า"))
@@ -580,6 +588,18 @@ pub fn product_form_region(
                             }
                             (t(lang, "Show on the storefront", "แสดงบนหน้าร้าน"))
                         }
+                    }
+                    div class="field" {
+                        label class="lbl" for="office-product-picture" {
+                            (t(lang, "Picture", "รูปภาพ"))
+                        }
+                        @if let Some(mid) = values.media_id {
+                            img class="office-product-thumb"
+                                src=(maud::PreEscaped(office_media_href(mid)))
+                                width="48" height="36" alt=(values.name.as_str()) {}
+                        }
+                        input id="office-product-picture" class="field"
+                               name="picture" type="file" accept="image/png" {}
                     }
                     div class="office-form-buttons" {
                         button class="btn-primary" type="submit" {
