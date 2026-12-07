@@ -9,6 +9,9 @@
 //! 1:1 — `FormatName`, `resizeRawImage` / `resizeBufferedImage`,
 //! `cropWhitespace`, `showImage`, `emptyImage`, `knownImageFormats`,
 //! `imageToBytes` / `imageToPng` / `imageToJpg` / `imageToJpgWithQuality`.
+//! One addition sits outside that mirror: `resize_to_fill`, the
+//! product-media upload normaliser (product-media spec §2.3) — the source
+//! has no crop-to-fill counterpart.
 //!
 //! `BufferedImage` maps to the crate's `image::DynamicImage` (a heap image of
 //! any pixel format); a `java.awt.Color` maps to `image::Rgb<u8>`; a byte
@@ -101,6 +104,59 @@ pub fn resize_raw_image(original_image: &[u8], max_dimension: i32) -> Result<Vec
         .write_to(&mut buf, out_format)
         .map_err(|e| DbException::new(e.to_string()))?;
     Ok(buf.into_inner())
+}
+
+/// Center-crops an image to fill the target aspect, resizes it to the exact
+/// `width`×`height` box, and re-encodes it as PNG. The product-media upload
+/// normaliser (product-media spec §2.3, settled decision Q3b): uploaded
+/// pictures are stored as PNG files, normalised to the generated
+/// placeholder's exact 640×480 box.
+///
+/// This helper is a product-media addition — the spider6 source has no
+/// crop-to-fill counterpart, so it sits outside the module's 1:1 mirror. It
+/// does not gate formats or enforce size caps: those live in the upload
+/// validation, and non-image input propagates the crate's decode error.
+///
+/// # Errors
+/// Decode/encode failures propagate the crate's error text, like the rest of
+/// the module.
+pub fn resize_to_fill(
+    original_image: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, DbException> {
+    let img =
+        image::load_from_memory(original_image).map_err(|e| DbException::new(e.to_string()))?;
+    let filled = crop_to_fill(&img, width, height);
+    let mut buf = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(filled)
+        .write_to(&mut buf, ImageFormat::Png)
+        .map_err(|e| DbException::new(e.to_string()))?;
+    Ok(buf.into_inner())
+}
+
+/// The center-crop-to-fill step of [`resize_to_fill`]: the largest centered
+/// rectangle of the target aspect that fits inside `img`, cropped with
+/// `crop_imm` and resized to the exact `width`×`height` with the module's
+/// `Triangle` filter (the `resize_buffered_image` convention).
+fn crop_to_fill(img: &DynamicImage, width: u32, height: u32) -> RgbImage {
+    let (w, h) = (img.width(), img.height());
+    // Compare the aspects by cross multiplication (exact integer math): the
+    // source is relatively wider when `w * height > width * h`.
+    let (crop_w, crop_h, x, y) = if w as u64 * height as u64 > width as u64 * h as u64 {
+        // Source relatively wider: crop the sides, keep the full height.
+        let cw = (h as u64 * width as u64 / height as u64) as u32;
+        (cw, h, (w - cw) / 2, 0)
+    } else {
+        // Source relatively taller (or equal): crop the top/bottom, keep the
+        // full width.
+        let ch = (w as u64 * height as u64 / width as u64) as u32;
+        (w, ch, 0, (h - ch) / 2)
+    };
+    let cropped = image::imageops::crop_imm(img, x, y, crop_w, crop_h).to_image();
+    DynamicImage::ImageRgba8(cropped)
+        .resize_exact(width, height, FilterType::Triangle)
+        .to_rgb8()
 }
 
 /// Resizes an image so that its largest dimension does not exceed
@@ -405,5 +461,96 @@ mod tests {
         let known = known_image_formats();
         assert!(known.iter().any(|n| n.to_lowercase() == "png"));
         assert!(known.iter().any(|n| n.to_lowercase() == "jpeg"));
+    }
+
+    /// Encode an RGB image as PNG bytes (a test-input helper).
+    fn rgb_png_bytes(img: &RgbImage) -> Vec<u8> {
+        let mut buf = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img.clone())
+            .write_to(&mut buf, ImageFormat::Png)
+            .expect("encode png");
+        buf.into_inner()
+    }
+
+    /// A distinctive landscape input for the crop-to-fill pin: a green base,
+    /// red/blue blocks hugging the left/right edges, and a yellow square
+    /// dead centre — a centre crop keeps the yellow and loses the edges.
+    fn crop_pin_landscape() -> Vec<u8> {
+        let mut img = RgbImage::new(800, 400);
+        for p in img.pixels_mut() {
+            *p = Rgb([0, 200, 0]);
+        }
+        for y in 0..400 {
+            for x in 0..120 {
+                *img.get_pixel_mut(x, y) = Rgb([200, 0, 0]);
+            }
+            for x in 680..800 {
+                *img.get_pixel_mut(x, y) = Rgb([0, 0, 200]);
+            }
+        }
+        for y in 180..220 {
+            for x in 380..420 {
+                *img.get_pixel_mut(x, y) = Rgb([255, 255, 0]);
+            }
+        }
+        rgb_png_bytes(&img)
+    }
+
+    #[test]
+    fn resize_to_fill_landscape_input_lands_on_the_exact_target_box() {
+        // 800×400 landscape (2:1) → the exact 640×480 box, decodable PNG.
+        let out = resize_to_fill(&png_bytes(800, 400), 640, 480).expect("resize");
+        let decoded = image::load_from_memory(&out).expect("decode output");
+        assert_eq!((decoded.width(), decoded.height()), (640, 480));
+        assert_eq!(ContentType::detect(&out), Some(ContentType::Png));
+    }
+
+    #[test]
+    fn resize_to_fill_portrait_input_lands_on_the_exact_target_box() {
+        let out = resize_to_fill(&png_bytes(400, 800), 640, 480).expect("resize");
+        let decoded = image::load_from_memory(&out).expect("decode output");
+        assert_eq!((decoded.width(), decoded.height()), (640, 480));
+        assert_eq!(ContentType::detect(&out), Some(ContentType::Png));
+    }
+
+    #[test]
+    fn resize_to_fill_exact_aspect_input_lands_on_the_exact_target_box() {
+        // 1280×960 is already 4:3 — a pure resize, no crop.
+        let out = resize_to_fill(&png_bytes(1280, 960), 640, 480).expect("resize");
+        let decoded = image::load_from_memory(&out).expect("decode output");
+        assert_eq!((decoded.width(), decoded.height()), (640, 480));
+        assert_eq!(ContentType::detect(&out), Some(ContentType::Png));
+    }
+
+    #[test]
+    fn resize_to_fill_center_crops_and_keeps_the_centre_content() {
+        let out = resize_to_fill(&crop_pin_landscape(), 640, 480).expect("resize");
+        let decoded = image::load_from_memory(&out).expect("decode output");
+        let rgb = decoded.to_rgb8();
+        // The yellow centre square survives at the output's centre…
+        let centre = rgb.get_pixel(320, 240);
+        assert_eq!((centre[0], centre[1], centre[2]), (255, 255, 0));
+        // …and the cropped edge blocks are gone: the side edges sample the
+        // green base, not red/blue.
+        let left = rgb.get_pixel(0, 240);
+        assert_eq!((left[0], left[1], left[2]), (0, 200, 0));
+        let right = rgb.get_pixel(639, 240);
+        assert_eq!((right[0], right[1], right[2]), (0, 200, 0));
+    }
+
+    #[test]
+    fn resize_to_fill_is_deterministic() {
+        let input = png_bytes(800, 400);
+        let a = resize_to_fill(&input, 640, 480).expect("resize");
+        let b = resize_to_fill(&input, 640, 480).expect("resize");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn resize_to_fill_propagates_the_decode_error() {
+        // Non-image input: the crate's decode error, like the rest of the
+        // module (the format gate itself is ticket 03's).
+        let err = resize_to_fill(b"this is not an image", 640, 480).unwrap_err();
+        assert!(!err.msg.is_empty());
     }
 }
