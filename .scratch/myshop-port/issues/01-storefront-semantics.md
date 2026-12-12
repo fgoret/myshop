@@ -1,4 +1,4 @@
-# 01 — upstream storefront semantics: cart, checkout, order, media, search
+# 01 — Upstream storefront semantics: cart, checkout, order, media, search
 
 Type: research
 Status: resolved

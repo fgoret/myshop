@@ -1,4 +1,4 @@
-# 02 — upstream Standard theme palettes: extract the design tokens
+# 02 — Upstream Standard theme palettes: extract the design tokens
 
 Type: research
 Status: resolved
@@ -25,7 +25,7 @@ Per theme, determine from
 Output: a per-theme token table mapping each extracted value onto the nearest
 spider7 35-token contract name (the token list is in
 `/home/fg/dev/spider7/crates/app/static/css/spider7.css` `:root`), with gaps
-flagged where a upstream theme concept has no spider7 token. Keep it to values,
+flagged where an upstream theme concept has no spider7 token. Keep it to values,
 no code.
 
 ## Answer

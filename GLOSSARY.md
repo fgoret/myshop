@@ -42,5 +42,5 @@ The stand-in image shown for a product that doesn't have its own picture.
 _Avoid_: default image, fallback image, generated image
 
 **MyShop**:
-This port's product brand, replacing every upstream trace (wordmark, copy, og:site_name, health payload).
-_Avoid_: upstream, My Store
+This port's product brand, replacing every trace of the source app (wordmark, copy, og:site_name, health payload).
+_Avoid_: the source app's brand name, My Store

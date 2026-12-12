@@ -1,4 +1,4 @@
-# 02 — upstream Standard theme palettes: extracted design tokens
+# 02 — Upstream Standard theme palettes: extracted design tokens
 
 Sources (all read-only, upstream tree at `/home/fg/dev/tonkla/<upstream>`):
 

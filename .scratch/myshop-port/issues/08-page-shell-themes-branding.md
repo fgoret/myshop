@@ -38,7 +38,7 @@ pin (`s=altura` renders the altura block; store without settings renders
 
 Everything landed on `myshop-port`; the acceptance gates are green
 (`cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`,
-`cargo test --workspace`, and `the brand-string grep over crates/` → empty).
+`cargo test --workspace`, and the brand-string grep over `crates/` → empty).
 
 **`static/css/myshop.css` — the seven token blocks.** The spider7
 `spider7.css` was re-shaped: the 35-token `:root` set survives verbatim, and
@@ -122,7 +122,7 @@ shopping-bag silhouette on a rounded tile in the house `--brand` teal
 (og image), both committed; re-run with `cargo run --example gen_logo -p app`.
 Zero source-app brand strings survive in `crates/` (the core model doc-comments
 reworded to "the source app"; the gate mirrored by
-`static_tree::no_source_branding_string_…` and by `the brand-string grep over crates/`
+`static_tree::no_source_branding_string_…` and by the brand-string grep over `crates/`
 → empty).
 
 **i18n.** Every new chrome label is a `t(lang, en, th)` pair (the store

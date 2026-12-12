@@ -1,4 +1,4 @@
-# 01 — upstream storefront semantics: cart, checkout, order, media, search
+# 01 — Upstream storefront semantics: cart, checkout, order, media, search
 
 **Status**: resolved. Read-only research against `/home/fg/dev/tonkla/<upstream>`
 (Scala/Postgres source; DDL source of record `app/src/test/resources/schema.sql`).
